@@ -55,7 +55,8 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   (base URLs overridable: `REPORT_HUB_GITHUB_API`, `REPORT_HUB_TELEGRAM_API`)
 - `reporthub/actions.py` — decisions on a group: create/link issue (label
   `rh:<hex>` is the dedupe key on GitHub), already fixed, ignore, reopen,
-  `sync_issues` (closed completed → fixed, not_planned → ignored)
+  `sync_issues` (closed completed → fixed, not_planned → ignored),
+  `link_issue` (to the issue triage found similar; closed → reopened)
 - `reporthub/notify.py` — Telegram text + buttons (`rh:<action>:<group>`),
   plain text only; `reporthub/bot.py` — long polling, allowed users/chat only
 - `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`, `github_sync` every 30 min); unknown kinds
@@ -70,6 +71,7 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 `reports/<id>/attachment.zip`, `tmp/` (upload spool, same filesystem).
 
 ## Commands
+- CI: `.github/workflows/ci.yml` (tests, pip-audit, both images); deploy is stage 6
 - Tests: `python -m pytest` (venv: `uv venv && uv pip install -r requirements-dev.txt`)
 - Local stack: `docker network create edge` (once), then
   `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`

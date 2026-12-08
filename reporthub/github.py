@@ -67,10 +67,41 @@ def issues_with_label(repo: str, label: str) -> list[dict]:
     return [i for i in _call("GET", f"/repos/{repo}/issues?{query}") or [] if "pull_request" not in i]
 
 
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+
+def recent_issues(repo: str, limit: int = 60) -> list[dict]:
+    """Recently updated issues (open and closed), compact. Text of issues by
+    outsiders is marked untrusted: anyone can open an issue in a public repo."""
+    query = urllib.parse.urlencode({"state": "all", "sort": "updated", "per_page": min(limit, 100)})
+    out = []
+    for issue in _call("GET", f"/repos/{repo}/issues?{query}") or []:
+        if "pull_request" in issue:
+            continue
+        labels = [lbl["name"] if isinstance(lbl, dict) else str(lbl) for lbl in issue.get("labels") or []]
+        by_hub = any(name.startswith("rh:") for name in labels)
+        out.append({
+            "number": issue["number"],
+            "title": str(issue.get("title", ""))[:150],
+            "state": issue.get("state"),
+            "state_reason": issue.get("state_reason"),
+            "labels": labels[:6],
+            "trusted": by_hub or issue.get("author_association") in TRUSTED_ASSOCIATIONS,
+            "excerpt": " ".join(str(issue.get("body") or "").split())[:400],
+        })
+    return out
+
+
 def create_issue(repo: str, title: str, body: str, labels: list[str]) -> dict:
     for label in labels:
         ensure_label(repo, label, description="Report Hub" if label.startswith("rh:") else "")
     return _call("POST", f"/repos/{repo}/issues", {"title": title, "body": body, "labels": labels})
+
+
+def add_labels(repo: str, number: int, labels: list[str]) -> None:
+    for label in labels:
+        ensure_label(repo, label, description="Report Hub" if label.startswith("rh:") else "")
+    _call("POST", f"/repos/{repo}/issues/{number}/labels", {"labels": labels})
 
 
 def get_issue(repo: str, number: int) -> dict:

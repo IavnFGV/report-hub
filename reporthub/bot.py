@@ -23,6 +23,7 @@ DONE = {
     "fixed": "Уже исправлено",
     "ignore": "Игнорировать",
     "link": "Привязать",
+    "linkissue": "Привязать",
     "reopen": "Переоткрыть",
 }
 
@@ -41,6 +42,10 @@ def perform(conn: sqlite3.Connection, action: str, group_id: int) -> str:
     if action == "link":
         res = actions.link_duplicate(conn, group_id)
         return f"🔗 Привязано к #{res['number']}: {res.get('url') or ''}".strip()
+    if action == "linkissue":
+        res = actions.link_issue(conn, group_id)
+        word = "и переоткрыто" if res.get("reopened") else ""
+        return f"🔗 Привязано к #{res['number']} {word}: {res.get('url') or ''}".replace("  ", " ").strip()
     if action == "reopen":
         res = actions.reopen(conn, group_id)
         return f"♻️ Issue #{res['number']} переоткрыт"

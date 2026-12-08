@@ -101,6 +101,38 @@ def link_duplicate(conn: sqlite3.Connection, group_id: int) -> dict:
     return _link(conn, group_id, repo, issue, "issue_linked")
 
 
+def suggested_issue(conn: sqlite3.Connection, group_id: int) -> int | None:
+    """The issue number the latest triage found similar (never from a button)."""
+    row = triage.latest_triage(conn, group_id)
+    if row is None or row["source"] != "llm":
+        return None
+    return json.loads(row["result_json"]).get("similar_issue")
+
+
+def link_issue(conn: sqlite3.Connection, group_id: int) -> dict:
+    """Attach the group to the issue triage found similar; a closed one is
+    reopened (the problem is back), with a comment either way."""
+    g = group(conn, group_id)
+    number = suggested_issue(conn, group_id)
+    if not number:
+        raise ActionError("triage found no similar issue")
+    if g["issue_number"]:
+        return {"number": g["issue_number"], "url": g["issue_url"], "existing": True}
+    repo = issue_repo(g["app_id"])
+    issue = github.get_issue(repo, number)
+    label = fingerprint.label(g["fingerprint"])
+    was_closed = issue.get("state") == "closed"
+    github.comment(repo, number,
+                   f"Report Hub: группа `{label}` — {g['title']} (вхождений: {g['occurrence_count']}, "
+                   f"установок: {g['installation_count']}). Привязана к этому issue"
+                   + (" и он переоткрыт: проблема снова встречается." if was_closed else "."))
+    github.add_labels(repo, number, [label])
+    if was_closed:
+        issue = github.reopen(repo, number)
+    result = _link(conn, group_id, repo, {**issue, "state": "open"}, "issue_linked")
+    return {**result, "reopened": was_closed}
+
+
 def already_fixed(conn: sqlite3.Connection, group_id: int) -> int | None:
     """"Уже исправлено": the fix is in the latest build already seen."""
     group(conn, group_id)

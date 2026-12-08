@@ -65,12 +65,19 @@ def render(conn: sqlite3.Connection, group_id: int, kind: str) -> tuple[str, lis
         if dup is not None:
             ref = f"#{dup['issue_number']}" if dup["issue_number"] else fingerprint.label(dup["fingerprint"])
             lines += ["", f"🔁 Похоже на {ref}: {dup['title']}"]
+    similar = result.get("similar_issue") if tri and tri["source"] == "llm" and not g["issue_number"] else None
+    if similar:
+        reason = result.get("similar_issue_reason") or ""
+        lines += ["", f"🔁 Похоже на issue #{similar} (по разбору){': ' + reason if reason else ''}"]
     lines += ["", f"Разбор: {_analysis_by(tri)} · {fingerprint.label(g['fingerprint'])}"]
 
     gid = g["id"]
     if kind == "regression":
         first = [(f"Переоткрыть {issue}", f"rh:reopen:{gid}")] if issue else [("Создать issue", f"rh:create:{gid}")]
         buttons = [first, [("Игнорировать", f"rh:ignore:{gid}")]]
+    elif similar:
+        buttons = [[(f"Привязать к #{similar}", f"rh:linkissue:{gid}")],
+                   [("Новый issue", f"rh:create:{gid}"), ("Игнорировать", f"rh:ignore:{gid}")]]
     elif dup is not None and dup["issue_number"]:
         buttons = [[(f"Привязать к #{dup['issue_number']}", f"rh:link:{gid}")],
                    [("Новый issue", f"rh:create:{gid}"), ("Игнорировать", f"rh:ignore:{gid}")]]
