@@ -72,6 +72,10 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 - Code, comments and identifiers in English; docs for the author in Russian.
 - Task branches, meaningful commits; push only when the author asks.
 - After each completed task: update `CHANGELOG.md` and the state line in `PLAN.md`.
+- Content for the author's channel: after each stage (or any notable finding,
+  number, failure or author's question) append raw material to
+  `~/projects/channel/posts/report-hub-materials.md` (private repo, Russian,
+  facts and numbers, no secrets/user data) and commit it there.
 
 ## Traps
 - Tests must never reach OpenRouter: `tests/test_triage.py` replaces the
