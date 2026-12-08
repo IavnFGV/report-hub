@@ -13,7 +13,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from . import db, parsing, triage
+import json
+import os
+
+from . import actions, db, notify, parsing, triage
 from .config import Settings, load_settings
 
 log = logging.getLogger("reporthub.worker")
@@ -32,9 +35,46 @@ def _parse(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> No
 def _triage(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     outcome = triage.run_triage(conn, job["group_id"])
     log.info("triaged group=%s source=%s model=%s", job["group_id"], outcome["source"], outcome["model"])
+    enqueue(conn, "notify", group_id=job["group_id"], payload={"kind": "new"})
 
 
-HANDLERS: dict[str, Handler] = {"parse": _parse, "triage": _triage}
+def _notify(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
+    kind = json.loads(job["payload_json"] or "{}").get("kind", "new")
+    sent = notify.send_group(conn, job["group_id"], kind)
+    log.info("notify group=%s kind=%s sent=%s", job["group_id"], kind, sent)
+
+
+def _github_sync(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
+    for change in actions.sync_issues(conn):
+        word = "исправлено — проверю на следующей сборке" if change["outcome"] == "fixed" else "не будет исправляться"
+        notify.send_text(f"✅ Issue #{change['number']} закрыт: {word}.")
+        log.info("issue #%s closed -> %s", change["number"], change["outcome"])
+
+
+HANDLERS: dict[str, Handler] = {
+    "parse": _parse, "triage": _triage, "notify": _notify, "github_sync": _github_sync,
+}
+SYNC_INTERVAL_SECONDS = 1800
+
+
+def enqueue(conn: sqlite3.Connection, kind: str, *, group_id: int | None = None,
+            payload: dict | None = None, delay: float = 0) -> None:
+    now = db.utc_now()
+    with db.transaction(conn):
+        conn.execute(
+            "INSERT INTO jobs(kind, group_id, payload_json, run_after_utc, created_utc, updated_utc)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, group_id, json.dumps(payload) if payload else None, _after(delay), now, now),
+        )
+
+
+def ensure_periodic(conn: sqlite3.Connection, kind: str, interval: float) -> None:
+    """Keep exactly one future job of this kind queued."""
+    pending = conn.execute(
+        "SELECT 1 FROM jobs WHERE kind = ? AND status IN ('pending', 'running')", (kind,)
+    ).fetchone()
+    if pending is None:
+        enqueue(conn, kind, delay=interval)
 
 
 def _after(seconds: float) -> str:
@@ -112,6 +152,8 @@ def main() -> None:
     recovered = recover_running(conn)
     log.info("worker started, recovered %d running job(s)", recovered)
     while not stopping:
+        if os.environ.get("GITHUB_TOKEN"):
+            ensure_periodic(conn, "github_sync", SYNC_INTERVAL_SECONDS)
         if not run_once(settings, conn):
             time.sleep(POLL_SECONDS)
     conn.close()

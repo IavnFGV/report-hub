@@ -1,0 +1,134 @@
+"""Telegram bot: long polling, buttons -> actions on groups.
+
+Only users in TELEGRAM_ALLOWED_USER_IDS, only in TELEGRAM_CHAT_ID; anything
+else is ignored. The message with the buttons is edited to show the outcome.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import signal
+import sqlite3
+import time
+
+from . import actions, db, github, telegram
+from .config import load_settings
+
+log = logging.getLogger("reporthub.bot")
+OFFSET_KEY = "telegram_offset"
+
+DONE = {
+    "create": "Создать issue",
+    "fixed": "Уже исправлено",
+    "ignore": "Игнорировать",
+    "link": "Привязать",
+    "reopen": "Переоткрыть",
+}
+
+
+def _allowed(update_from: dict | None, chat: dict | None) -> bool:
+    return bool(update_from and chat and update_from.get("id") in telegram.allowed_users()
+                and str(chat.get("id")) == telegram.chat_id())
+
+
+def perform(conn: sqlite3.Connection, action: str, group_id: int) -> str:
+    """Run an action; returns the outcome line for the message."""
+    if action == "create":
+        res = actions.create_issue(conn, group_id)
+        word = "уже был" if res.get("existing") else "создан"
+        return f"✅ Issue #{res['number']} {word}: {res.get('url') or ''}".strip()
+    if action == "link":
+        res = actions.link_duplicate(conn, group_id)
+        return f"🔗 Привязано к #{res['number']}: {res.get('url') or ''}".strip()
+    if action == "reopen":
+        res = actions.reopen(conn, group_id)
+        return f"♻️ Issue #{res['number']} переоткрыт"
+    if action == "fixed":
+        build = actions.already_fixed(conn, group_id)
+        return f"✔️ Отмечено как исправленное (сборка {build}); повторится на новой сборке — сообщу"
+    if action == "ignore":
+        actions.ignore(conn, group_id)
+        return "🔕 Игнорируется"
+    raise actions.ActionError(f"unknown action {action}")
+
+
+def handle(conn: sqlite3.Connection, update: dict) -> None:
+    callback = update.get("callback_query")
+    if callback:
+        message = callback.get("message") or {}
+        if not _allowed(callback.get("from"), message.get("chat")):
+            telegram.answer_callback(callback["id"], "Нет доступа")
+            return
+        parts = str(callback.get("data", "")).split(":")
+        if len(parts) != 3 or parts[0] != "rh" or not parts[2].isdigit():
+            telegram.answer_callback(callback["id"])
+            return
+        action, group_id = parts[1], int(parts[2])
+        try:
+            outcome = perform(conn, action, group_id)
+        except (actions.ActionError, github.GitHubError) as exc:
+            log.warning("action %s on group %s failed: %s", action, group_id, exc)
+            telegram.answer_callback(callback["id"], f"Не получилось: {exc}"[:190])
+            return
+        telegram.answer_callback(callback["id"], DONE.get(action, "Готово"))
+        text = (message.get("text") or "").split("\n\n— ")[0]
+        telegram.edit(message["message_id"], f"{text}\n\n— {outcome}")
+        return
+    message = update.get("message")
+    if message and _allowed(message.get("from"), message.get("chat")):
+        if (message.get("text") or "").startswith("/start"):
+            telegram.send("Report Hub на связи. Сюда приходят новые проблемы с кнопками.")
+
+
+def _get_offset(conn: sqlite3.Connection) -> int | None:
+    row = conn.execute("SELECT value_json FROM settings WHERE key = ?", (OFFSET_KEY,)).fetchone()
+    return json.loads(row["value_json"]) if row else None
+
+
+def _set_offset(conn: sqlite3.Connection, offset: int) -> None:
+    with db.transaction(conn):
+        conn.execute(
+            "INSERT INTO settings(key, value_json, updated_utc) VALUES (?, ?, ?)"
+            " ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_utc = excluded.updated_utc",
+            (OFFSET_KEY, json.dumps(offset), db.utc_now()),
+        )
+
+
+def poll_once(conn: sqlite3.Connection, timeout: int = 50) -> int:
+    updates = telegram.get_updates(_get_offset(conn), timeout=timeout)
+    for update in updates:
+        try:
+            handle(conn, update)
+        except Exception:  # noqa: BLE001 - one bad update must not stop the bot
+            log.exception("update %s failed", update.get("update_id"))
+        _set_offset(conn, update["update_id"] + 1)
+    return len(updates)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if not telegram.configured():
+        log.error("TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID are not set; bot idles")
+    settings = load_settings()
+    db.migrate(settings.db_path)
+    conn = db.connect(settings.db_path)
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log.info("bot started")
+    while not stopping:
+        if not telegram.configured():
+            time.sleep(60)
+            continue
+        try:
+            poll_once(conn)
+        except telegram.TelegramError as exc:
+            log.warning("polling failed: %s", exc)
+            time.sleep(10)
+    conn.close()

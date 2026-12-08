@@ -48,6 +48,27 @@ services:
     networks:
       - edge
 
+  # Telegram buttons -> group actions (GitHub issues). Long polling, no ports.
+  bot:
+    build:
+      context: .
+      args:
+        SECURITY_REFRESH: ${SECURITY_REFRESH:-unset}
+    command: ["python", "-m", "reporthub", "bot"]
+    restart: unless-stopped
+    user: "${REPORT_HUB_UID:-1000}:${REPORT_HUB_GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REPORT_HUB_DATA_DIR: /data
+    volumes:
+      - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}:/data
+    healthcheck:
+      disable: true
+    networks:
+      - edge
+
   # Codex CLI on the ChatGPT subscription; reads the reported version's code.
   # Isolated on purpose: no .env, no database, not on edge; it sees only the
   # shared codex folder and its own login (codex login --device-auth, once).

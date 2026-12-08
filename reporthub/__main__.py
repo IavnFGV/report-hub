@@ -12,6 +12,10 @@
   group list [--all] | show <label|id> | fixed <label|id> [--build N] [--released]
         | ignore <label|id>
   triage <label|id>                  (re)run triage for a group now
+  bot                                run the Telegram bot (buttons)
+  notify <label|id> [--kind new|regression]   send the Telegram message now
+  issue <label|id>                   create (or link) the GitHub issue now
+  sync-issues                        poll GitHub for closed issues
 """
 
 from __future__ import annotations
@@ -30,7 +34,7 @@ from .config import load_settings
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="reporthub")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("serve", "worker", "run-queue", "migrate"):
+    for name in ("serve", "worker", "bot", "run-queue", "migrate", "sync-issues"):
         sub.add_parser(name)
 
     token = sub.add_parser("token").add_subparsers(dest="action", required=True)
@@ -65,6 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
     grp.add_parser("ignore").add_argument("group")
 
     sub.add_parser("triage").add_argument("group")
+    note = sub.add_parser("notify")
+    note.add_argument("group")
+    note.add_argument("--kind", default="new", choices=["new", "regression"])
+    sub.add_parser("issue").add_argument("group")
     return parser
 
 
@@ -99,6 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         from .worker import main as work
 
         work()
+        return 0
+    if args.command == "bot":
+        from .bot import main as run_bot
+
+        run_bot()
         return 0
     if args.command == "analyze":
         settings.tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -164,6 +177,19 @@ def dispatch(args, settings, conn: sqlite3.Connection) -> int:
         group = find_group(conn, args.group)
         outcome = triage.run_triage(conn, group["id"])
         print(json.dumps(outcome, ensure_ascii=False, indent=2))
+    elif args.command == "notify":
+        from . import notify
+
+        print("sent" if notify.send_group(conn, find_group(conn, args.group)["id"], args.kind)
+              else "not sent (Telegram not configured or already decided)")
+    elif args.command == "issue":
+        from . import actions
+
+        print(json.dumps(actions.create_issue(conn, find_group(conn, args.group)["id"]), ensure_ascii=False))
+    elif args.command == "sync-issues":
+        from . import actions
+
+        print(json.dumps(actions.sync_issues(conn), ensure_ascii=False))
     return 0
 
 

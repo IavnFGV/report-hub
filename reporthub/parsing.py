@@ -130,6 +130,11 @@ def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, prob
                 )
                 _event(conn, group_id, "regression",
                        {"report_id": report_id, "build": build, "new_occurrences": len(fresh)}, now)
+                conn.execute(
+                    "INSERT INTO jobs(kind, group_id, payload_json, run_after_utc, created_utc, updated_utc)"
+                    " VALUES ('notify', ?, '{\"kind\": \"regression\"}', ?, ?, ?)",
+                    (group_id, now, now, now),
+                )
         for group_id in touched:
             _recount(conn, group_id, now)
         conn.execute(

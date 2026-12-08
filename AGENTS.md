@@ -51,7 +51,14 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   subscription) in an isolated container: shared-folder jobs, heartbeat,
   `--sandbox read-only` inside the source tree; `reporthub/sources.py` fetches
   the reported version's code (only the app's registered repo, public tarball)
-- `reporthub/worker.py` — SQLite job queue (`parse`, `triage`); unknown kinds
+- `reporthub/github.py`, `reporthub/telegram.py` — stdlib API clients
+  (base URLs overridable: `REPORT_HUB_GITHUB_API`, `REPORT_HUB_TELEGRAM_API`)
+- `reporthub/actions.py` — decisions on a group: create/link issue (label
+  `rh:<hex>` is the dedupe key on GitHub), already fixed, ignore, reopen,
+  `sync_issues` (closed completed → fixed, not_planned → ignored)
+- `reporthub/notify.py` — Telegram text + buttons (`rh:<action>:<group>`),
+  plain text only; `reporthub/bot.py` — long polling, allowed users/chat only
+- `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`, `github_sync` every 30 min); unknown kinds
   stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
@@ -88,6 +95,9 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   facts and numbers, no secrets/user data) and commit it there.
 
 ## Traps
+- Tests must never reach GitHub/Telegram: `tests/test_stage4.py` points both
+  base URLs at an in-process fake; the bot token is part of the Telegram URL,
+  so client errors never include the URL.
 - `source` in an envelope is untrusted: code is fetched only from the repo in
   `reporthub/apps.py`, never from an arbitrary repo named by a report.
 - The Codex container holds the ChatGPT login (`~/.codex/auth.json`): keep it

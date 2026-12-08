@@ -157,6 +157,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE reports ADD COLUMN source_json TEXT;
     ALTER TABLE reports ADD COLUMN parse_warnings_json TEXT;
     """,
+    """
+    ALTER TABLE problem_groups ADD COLUMN issue_repo TEXT;
+    ALTER TABLE problem_groups ADD COLUMN issue_url TEXT;
+    ALTER TABLE problem_groups ADD COLUMN tg_message_id INTEGER;
+    """,
 ]
 
 

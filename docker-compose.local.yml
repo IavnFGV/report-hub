@@ -16,3 +16,6 @@ services:
     volumes: !override
       - ./.data/codex:/work
       - ./.data/codex-home:/home/node/.codex
+  bot:
+    volumes: !override
+      - ./.data:/data
