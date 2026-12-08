@@ -14,6 +14,9 @@
 - Сервис `bot` в compose; CLI `bot`, `notify`, `issue`, `sync-issues`.
 - Токен GitHub: fine-grained, All repositories, только Issues; без срока.
 - 105 тестов (поддельные GitHub и Telegram в процессе).
+- Живая проверка: реальный архив → Codex → сообщение в `@rhubtriage_bot` → кнопка →
+  issue #1 в приватном `IavnFGV/report-hub-sandbox` (метка `rh:68c5cd70c444`, без личных данных);
+  закрытие issue на GitHub → группа `fixed` со сборки 18.
 
 ## 2026-12-08 — этап 3в: Codex читает код версии
 
