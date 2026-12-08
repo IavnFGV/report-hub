@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.data/
+# Real user reports never go to git
+*.zip
+!tests/fixtures/**/*.zip

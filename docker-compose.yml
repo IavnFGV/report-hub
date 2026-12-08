@@ -1,0 +1,31 @@
+name: report-hub
+
+# Production stack: /opt/dockge/stacks/report-hub (infra-vps contract:
+# no container_name, expose instead of ports, external network edge).
+services:
+  api:
+    build:
+      context: .
+      args:
+        SECURITY_REFRESH: ${SECURITY_REFRESH:-unset}
+    restart: unless-stopped
+    user: "${REPORT_HUB_UID:-1000}:${REPORT_HUB_GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REPORT_HUB_DATA_DIR: /data
+    volumes:
+      - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}:/data
+    expose:
+      - "8080"
+    networks:
+      edge:
+        aliases:
+          - report-hub-app
+    # worker (stage 3) will be a second service from the same image.
+
+networks:
+  edge:
+    external: true
+    name: edge

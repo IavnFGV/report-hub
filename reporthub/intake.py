@@ -1,0 +1,115 @@
+"""Accepting a report: validate, deduplicate, store, enqueue. No HTTP here."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import sqlite3
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import archive, envelope
+from .config import Settings
+from .db import transaction, utc_now
+
+
+class IntakeError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+@dataclass(frozen=True)
+class Accepted:
+    report_id: str
+    duplicate: bool
+    envelope: envelope.Envelope | None = None
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def accept(
+    settings: Settings,
+    conn: sqlite3.Connection,
+    app_id: str,
+    manifest_raw: str | None,
+    attachment: Path | None,
+) -> Accepted:
+    """Accept one report. `attachment` is a temp file under settings.tmp_dir;
+    on success it is moved into storage, otherwise the caller deletes it."""
+    if manifest_raw is None and attachment is None:
+        raise IntakeError(400, "send a manifest, an attachment, or both")
+
+    attachment_sha = None
+    if attachment is not None:
+        try:
+            archive.inspect(attachment, settings.archive)
+        except archive.ArchiveError as exc:
+            raise IntakeError(422, f"attachment rejected: {exc}") from None
+        attachment_sha = sha256_file(attachment)
+        existing = conn.execute(
+            "SELECT id FROM reports WHERE app_id = ? AND attachment_sha256 = ?",
+            (app_id, attachment_sha),
+        ).fetchone()
+        if existing:
+            return Accepted(report_id=existing["id"], duplicate=True)
+
+    try:
+        if manifest_raw is not None:
+            env = envelope.parse_manifest(manifest_raw)
+            source = "client"
+        else:
+            assert attachment is not None
+            env = envelope.derive(app_id, attachment, settings.archive)
+            source = "derived"
+    except envelope.EnvelopeError as exc:
+        raise IntakeError(422, str(exc)) from None
+    if env.app != app_id:
+        raise IntakeError(403, f"token is for app {app_id!r}, manifest says {env.app!r}")
+
+    report_id = uuid.uuid4().hex
+    report_dir = settings.reports_dir / report_id
+    report_dir.mkdir(parents=True)
+    try:
+        attachment_size = None
+        if attachment is not None:
+            attachment_size = attachment.stat().st_size
+            shutil.move(attachment, report_dir / "attachment.zip")
+        now = utc_now()
+        with transaction(conn):
+            conn.execute(
+                "INSERT INTO reports(id, app_id, received_utc, kind, app_version, app_build,"
+                " envelope_source, envelope_json, attachment_sha256, attachment_size)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    report_id, app_id, now, env.kind.value, env.version, env.build,
+                    source, env.model_dump_json(), attachment_sha, attachment_size,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO jobs(kind, report_id, run_after_utc, created_utc, updated_utc)"
+                " VALUES ('parse', ?, ?, ?, ?)",
+                (report_id, now, now, now),
+            )
+    except sqlite3.IntegrityError:
+        # Lost a race with an identical concurrent upload.
+        shutil.rmtree(report_dir, ignore_errors=True)
+        row = conn.execute(
+            "SELECT id FROM reports WHERE app_id = ? AND attachment_sha256 = ?",
+            (app_id, attachment_sha),
+        ).fetchone()
+        if row:
+            return Accepted(report_id=row["id"], duplicate=True)
+        raise
+    except BaseException:
+        shutil.rmtree(report_dir, ignore_errors=True)
+        raise
+    return Accepted(report_id=report_id, duplicate=False, envelope=env)

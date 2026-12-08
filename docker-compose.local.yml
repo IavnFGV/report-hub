@@ -1,0 +1,10 @@
+# Local run: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+# Needs the network once: docker network create edge
+services:
+  api:
+    environment:
+      REPORT_HUB_DATA_DIR: /data
+    volumes: !override
+      - ./.data:/data
+    ports:
+      - "127.0.0.1:8080:8080"

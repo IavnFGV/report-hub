@@ -1,0 +1,116 @@
+"""SQLite bootstrap and migrations. The database is the source of truth."""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Generator
+
+# Each entry is one migration; index + 1 == PRAGMA user_version after it runs.
+MIGRATIONS: list[str] = [
+    """
+    CREATE TABLE apps (
+        id TEXT PRIMARY KEY,
+        created_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE app_tokens (
+        id INTEGER PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id),
+        token_sha256 TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL DEFAULT '',
+        created_utc TEXT NOT NULL,
+        revoked_utc TEXT
+    );
+
+    CREATE TABLE reports (
+        id TEXT PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id),
+        received_utc TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        app_version TEXT NOT NULL,
+        app_build INTEGER,
+        envelope_source TEXT NOT NULL CHECK (envelope_source IN ('client', 'derived')),
+        envelope_json TEXT NOT NULL,
+        attachment_sha256 TEXT,
+        attachment_size INTEGER,
+        status TEXT NOT NULL DEFAULT 'received'
+    );
+    CREATE UNIQUE INDEX reports_app_attachment
+        ON reports(app_id, attachment_sha256) WHERE attachment_sha256 IS NOT NULL;
+
+    -- Work queue for the worker (stage 3). Intake enqueues 'parse'.
+    CREATE TABLE jobs (
+        id INTEGER PRIMARY KEY,
+        kind TEXT NOT NULL,
+        report_id TEXT REFERENCES reports(id),
+        status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending', 'running', 'done', 'failed')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        run_after_utc TEXT NOT NULL,
+        last_error TEXT,
+        created_utc TEXT NOT NULL,
+        updated_utc TEXT NOT NULL
+    );
+    CREATE INDEX jobs_pending ON jobs(status, run_after_utc);
+    """,
+]
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
+
+
+def migrate(db_path: Path) -> int:
+    """Create or upgrade the schema; returns the resulting version."""
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(db_path)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        for index in range(version, len(MIGRATIONS)):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in _split(MIGRATIONS[index]):
+                    conn.execute(statement)
+                conn.execute(f"PRAGMA user_version = {index + 1}")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _split(script: str) -> list[str]:
+    # executescript() commits implicitly, so statements run one by one inside
+    # our transaction. Migrations must not contain ';' inside literals.
+    statements = []
+    for chunk in script.split(";"):
+        lines = [l for l in chunk.splitlines() if not l.strip().startswith("--")]
+        text = "\n".join(lines).strip()
+        if text:
+            statements.append(text)
+    return statements
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Generator[sqlite3.Connection, None, None]:
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
