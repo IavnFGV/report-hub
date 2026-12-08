@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-08 — лимиты загрузки
+
+- Токен загрузки будет зашит в публичное приложение (кнопка «Отправить
+  разработчику», задача `TASK_REPORT_HUB_SEND.md` в video-descriptor), поэтому:
+  не больше 20 отчётов в час с адреса (`X-Real-IP` от nginx) и 300 в час всего
+  (`REPORT_HUB_RATE_PER_IP_HOUR`, `REPORT_HUB_RATE_TOTAL_HOUR`), иначе `429` + `Retry-After`.
+
 ## 2026-12-08 — этап 6: деплой и бэкапы
 
 - Первый деплой из `main` прошёл: `https://report-hub-178-104-84-123.nip.io/health` → ok,

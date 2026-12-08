@@ -102,3 +102,9 @@ Rules for applications:
   app; an app may add its own rules in the registry.
 - Archives without `report-hub/` are still accepted through legacy adapters
   (Video Descriptor support archives up to build 17).
+
+## Ответы на загрузку
+
+`201` принят · `200` с `duplicate: true` — этот архив уже был · `401` токен ·
+`411` нет `Content-Length` · `413` больше 20 МБ · `422` архив не принят ·
+`429` слишком часто (лимит на адрес в час и общий; заголовок `Retry-After`).

@@ -114,3 +114,25 @@ def test_attachment_over_limit_within_overhead(client, token, settings):
     resp = post(client, token, manifest(), big)
     assert resp.status_code == 413
     assert list(settings.tmp_dir.iterdir()) == []
+
+
+def test_rate_limit_per_ip_and_total():
+    from reporthub.ratelimit import Limiter
+
+    now = [0.0]
+    lim = Limiter(per_ip_hour=2, total_hour=3, clock=lambda: now[0])
+    assert lim.check("a") == 0 and lim.check("a") == 0
+    assert lim.check("a") > 0          # third from the same address
+    assert lim.check("b") == 0
+    assert lim.check("c") > 0          # total per hour reached
+    now[0] = 3601
+    assert lim.check("a") == 0         # window slid
+
+
+def test_rate_limited_upload_gets_429(client, token, monkeypatch):
+    limiter_hits = []
+    for _ in range(21):
+        r = client.post("/v1/reports", headers={"Authorization": f"Bearer {token}", "X-Real-IP": "9.9.9.9"},
+                        files={"attachment": ("r.zip", b"PK\x05\x06" + b"\0" * 18)})
+        limiter_hits.append(r.status_code)
+    assert limiter_hits[-1] == 429 and 429 not in limiter_hits[:20]

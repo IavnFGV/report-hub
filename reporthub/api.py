@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from . import db, intake, tokens
+from . import db, intake, tokens, ratelimit
 from .config import Settings, load_settings
 
 log = logging.getLogger("reporthub.api")
@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Report Hub", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
+    limiter = ratelimit.Limiter()
 
     @app.middleware("http")
     async def limit_body(request: Request, call_next):
@@ -41,6 +42,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return JSONResponse({"detail": "bad Content-Length"}, status_code=400)
             if size > settings.max_upload_bytes + _MULTIPART_OVERHEAD:
                 return JSONResponse({"detail": "upload too large"}, status_code=413)
+            ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
+            wait = limiter.check(ip)
+            if wait:
+                log.warning("rate limited ip=%s", ip)
+                return JSONResponse({"detail": "too many reports, retry later"}, status_code=429,
+                                    headers={"Retry-After": str(wait)})
         return await call_next(request)
 
     @app.get("/health")
