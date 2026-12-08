@@ -1,7 +1,7 @@
 """Turning an extracted archive into problems (one per fingerprint).
 
 Adapters (reporthub/adapters) find occurrences; this module classifies,
-fingerprints and groups them. Everything a Problem carries is anonymized.
+fingerprints and groups them. Everything a Problem exposes is anonymized.
 """
 
 from __future__ import annotations
@@ -16,12 +16,20 @@ from .tracebacks import Traceback
 
 @dataclass
 class Occurrence:
+    key: str  # stable across reports: "job:<id>" or "log:<file>:<hash>:<n>"
     source: str  # "job:<id>" or "log:<archive path>"
     traceback: Traceback | None
     message: str  # raw: exception message or job error text
     extra: str = ""  # raw context for rules, e.g. the job's user-facing error
     job_id: str | None = None
     when_utc: str | None = None
+
+
+@dataclass
+class ArchiveScan:
+    occurrences: list[Occurrence]
+    installation: str | None = None  # raw; only its hash is stored
+    success_times: list[str] = field(default_factory=list)  # finished_utc of done jobs
 
 
 @dataclass
@@ -40,9 +48,14 @@ class Problem:
     sources: list[str] = field(default_factory=list)
     first_seen_utc: str | None = None
     last_seen_utc: str | None = None
+    # Done jobs that finished after the last failure: "maybe already fixed".
+    successes_after_last: int | None = None
+    occurrence_keys: list[tuple[str, str | None]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("occurrence_keys")
+        return data
 
 
 @dataclass
@@ -51,14 +64,14 @@ class Adapter:
     own_markers: tuple[str, ...]
     rules: tuple[rules.Rule, ...]
 
-    def occurrences(self, root: Path, anonymizer: Anonymizer) -> list[Occurrence]:
+    def scan(self, root: Path, anonymizer: Anonymizer) -> ArchiveScan:
         raise NotImplementedError
 
 
-def build_problems(app_id: str, occurrences: list[Occurrence], adapter_rules: tuple[rules.Rule, ...],
+def build_problems(app_id: str, scan: ArchiveScan, adapter_rules: tuple[rules.Rule, ...],
                    anonymizer: Anonymizer) -> list[Problem]:
     problems: dict[str, Problem] = {}
-    for occ in occurrences:
+    for occ in scan.occurrences:
         tb = occ.traceback
         head = f"{tb.exc_type}: {tb.message}" if tb else occ.message
         rule = rules.classify(f"{head}\n{occ.extra}", tb, adapter_rules)
@@ -89,6 +102,7 @@ def build_problems(app_id: str, occurrences: list[Occurrence], adapter_rules: tu
                 path_lengths=fingerprint.path_lengths(tb.message if tb else occ.message),
             )
         problem.count += 1
+        problem.occurrence_keys.append((occ.key, occ.when_utc))
         if occ.job_id and occ.job_id not in problem.jobs:
             problem.jobs.append(occ.job_id)
         if occ.source not in problem.sources:
@@ -98,16 +112,25 @@ def build_problems(app_id: str, occurrences: list[Occurrence], adapter_rules: tu
                 problem.first_seen_utc = occ.when_utc
             if problem.last_seen_utc is None or occ.when_utc > problem.last_seen_utc:
                 problem.last_seen_utc = occ.when_utc
+    for problem in problems.values():
+        if problem.last_seen_utc:
+            problem.successes_after_last = sum(
+                1 for t in scan.success_times if t > problem.last_seen_utc
+            )
     order = {k: i for i, k in enumerate(rules.CLASSES)}
     return sorted(problems.values(), key=lambda p: (order[p.klass], -p.count, p.title))
 
 
-def analyze_dir(app_id: str, root: Path) -> list[Problem]:
+def scan_dir(app_id: str, root: Path) -> tuple[ArchiveScan, list[Problem]]:
     from .adapters import get_adapter
 
     adapter = get_adapter(app_id)
     if adapter is None:
-        return []
+        return ArchiveScan([]), []
     anonymizer = Anonymizer()
-    occurrences = adapter.occurrences(root, anonymizer)
-    return build_problems(app_id, occurrences, adapter.rules, anonymizer)
+    scan = adapter.scan(root, anonymizer)
+    return scan, build_problems(app_id, scan, adapter.rules, anonymizer)
+
+
+def analyze_dir(app_id: str, root: Path) -> list[Problem]:
+    return scan_dir(app_id, root)[1]

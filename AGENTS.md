@@ -33,11 +33,20 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   `noise`, `unknown`; first matching rule wins and becomes the group key
 - `reporthub/analysis.py` — occurrences → problems; `reporthub/adapters/` —
   per-app archive readers (`video_descriptor.py`: failed jobs + log tracebacks)
-- `reporthub/parsing.py` — extract, analyze, store groups/findings (idempotent)
+- `reporthub/parsing.py` — extract, analyze, store groups/findings (idempotent);
+  unique `occurrences` per (group, key); group lifecycle (`new`/`known`,
+  `mark_fixed`, regression check), `group_events` for notifications
+- `reporthub/models.py` — model queue (`openrouter:<id>:free` only), stats,
+  catalog sync; mirrors EnglishBot `ai_models.py`
+- `reporthub/triage.py` — LLM triage: context (anonymized, no raw logs, no
+  user description), strict `TriageResult`, model chain, fallback, scrubbing
+  of model output (no @mentions / clickable links), `issue_draft()` built by the hub
+- `reporthub/worker.py` — SQLite job queue (`parse`, `triage`); unknown kinds
+  stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
-- `reporthub/__main__.py` — admin CLI: `serve`, `migrate`, `token create|list|revoke`,
-  `analyze <zip>` (no DB), `parse <report_id>`
+- `reporthub/__main__.py` — admin CLI: `serve`, `worker`, `run-queue`, `migrate`,
+  `token …`, `analyze <zip>` (no DB), `parse <id>`, `models …`, `group …`, `triage <label>`
 
 Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 `/srv/services/report-hub` on the server): `report-hub.sqlite3`,
@@ -65,6 +74,8 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 - After each completed task: update `CHANGELOG.md` and the state line in `PLAN.md`.
 
 ## Traps
+- Tests must never reach OpenRouter: `tests/test_triage.py` replaces the
+  transport with a function that fails; pass `transport=` explicitly.
 - Changing normalization or signature rules changes fingerprints and splits
   existing groups (and their GitHub labels): bump `fingerprint.VERSION`
   deliberately and plan a migration of groups.

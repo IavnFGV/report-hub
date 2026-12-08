@@ -182,4 +182,5 @@ def test_second_report_joins_existing_group(client, token, conn, settings):
     for report_id in (first, second):
         parsing.process_report(settings, conn, report_id)
     row = conn.execute("SELECT * FROM problem_groups WHERE class = 'code_bug'").fetchone()
-    assert (row["report_count"], row["occurrence_count"]) == (2, 6)
+    # Both archives carry the same three jobs: counted once; two installations.
+    assert (row["report_count"], row["occurrence_count"], row["installation_count"]) == (2, 3, 2)

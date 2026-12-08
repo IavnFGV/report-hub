@@ -105,3 +105,16 @@ def vd_archive(user: str = "alice") -> bytes:
         members[f"jobs/{job_id}/job.json"] = job(job_id, status, error)
         members[f"jobs/{job_id}/run.log"] = log
     return make_zip({k: v.replace("alice", user) for k, v in members.items()})
+
+
+def vd_single_failure(job_id: str, build: int, finished: float, user: str = "alice",
+                      traceback_text: str | None = None) -> bytes:
+    """A small report with one failed job (for lifecycle scenarios)."""
+    members = {
+        "report.json": json.dumps({"format": 1, "created_utc": "2026-12-09T10:00:00+00:00",
+                                   "description": "", "app": {"version": "0.9.6", "build": build},
+                                   "workspace": ROOT + "\\workspace"}),
+        f"jobs/{job_id}/job.json": job(job_id, "error", "[Errno 2] ...", finished=finished),
+        f"jobs/{job_id}/run.log": traceback_text or recursion_traceback(3),
+    }
+    return make_zip({k: v.replace("alice", user) for k, v in members.items()})

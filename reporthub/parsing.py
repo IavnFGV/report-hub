@@ -1,30 +1,40 @@
-"""Deterministic parse step for a stored report (run by the worker later).
+"""Deterministic parse step for a stored report (a worker job).
 
-Idempotent: re-parsing a report replaces its findings and recomputes the
-counters of every touched group from the findings table.
+Idempotent: re-parsing a report replaces its findings; occurrences are unique
+per (group, key), so the same job seen in several archives counts once.
+New groups that need an LLM get a 'triage' job; a new occurrence in a fixed
+group after the fix is a regression.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
 from pathlib import Path
 
-from . import archive
-from .analysis import Problem, analyze_dir
+from . import archive, rules
+from .analysis import ArchiveScan, Problem, scan_dir
 from .config import Settings
 from .db import transaction, utc_now
 
+NEEDS_TRIAGE = {rules.CODE_BUG, rules.UNKNOWN}
 
-def extract_and_analyze(settings: Settings, app_id: str, zip_path: Path, work_name: str) -> list[Problem]:
+
+def extract_and_scan(settings: Settings, app_id: str, zip_path: Path,
+                     work_name: str) -> tuple[ArchiveScan, list[Problem]]:
     work = settings.tmp_dir / f"parse-{work_name}"
     shutil.rmtree(work, ignore_errors=True)
     try:
         archive.extract(zip_path, work, settings.archive)
-        return analyze_dir(app_id, work)
+        return scan_dir(app_id, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def extract_and_analyze(settings: Settings, app_id: str, zip_path: Path, work_name: str) -> list[Problem]:
+    return extract_and_scan(settings, app_id, zip_path, work_name)[1]
 
 
 def process_report(settings: Settings, conn: sqlite3.Connection, report_id: str) -> list[Problem]:
@@ -33,9 +43,9 @@ def process_report(settings: Settings, conn: sqlite3.Connection, report_id: str)
         raise KeyError(report_id)
     zip_path = settings.reports_dir / report_id / "attachment.zip"
     try:
-        problems = (
-            extract_and_analyze(settings, report["app_id"], zip_path, report_id)
-            if zip_path.is_file() else []
+        scan, problems = (
+            extract_and_scan(settings, report["app_id"], zip_path, report_id)
+            if zip_path.is_file() else (ArchiveScan([]), [])
         )
     except archive.ArchiveError as exc:
         with transaction(conn):
@@ -44,30 +54,46 @@ def process_report(settings: Settings, conn: sqlite3.Connection, report_id: str)
                 (str(exc)[:500], report_id),
             )
         return []
-    store(conn, report_id, report["app_id"], problems)
+    store(conn, report, scan, problems)
     return problems
 
 
-def store(conn: sqlite3.Connection, report_id: str, app_id: str, problems: list[Problem]) -> None:
+def _hash(value: str | None) -> str | None:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:16] if value else None
+
+
+def _event(conn: sqlite3.Connection, group_id: int, kind: str, detail: dict, now: str) -> None:
+    conn.execute(
+        "INSERT INTO group_events(group_id, kind, detail_json, created_utc) VALUES (?, ?, ?, ?)",
+        (group_id, kind, json.dumps(detail, ensure_ascii=False), now),
+    )
+
+
+def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, problems: list[Problem]) -> None:
+    report_id, app_id, build = report["id"], report["app_id"], report["app_build"]
     now = utc_now()
     with transaction(conn):
+        conn.execute("UPDATE reports SET installation_hash = ? WHERE id = ?",
+                     (_hash(scan.installation), report_id))
         touched = {
             row["group_id"]
             for row in conn.execute("SELECT group_id FROM findings WHERE report_id = ?", (report_id,))
         }
         conn.execute("DELETE FROM findings WHERE report_id = ?", (report_id,))
         for p in problems:
-            conn.execute(
+            status = "new" if p.klass in NEEDS_TRIAGE else "known"
+            created = conn.execute(
                 "INSERT INTO problem_groups(app_id, fingerprint, class, rule, title, exc_type,"
-                " signature_json, created_utc, updated_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " signature_json, status, created_utc, updated_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(app_id, fingerprint) DO NOTHING",
                 (app_id, p.fingerprint, p.klass, p.rule, p.title, p.exc_type,
-                 json.dumps(p.signature), now, now),
-            )
-            group_id = conn.execute(
-                "SELECT id FROM problem_groups WHERE app_id = ? AND fingerprint = ?",
+                 json.dumps(p.signature), status, now, now),
+            ).rowcount == 1
+            group = conn.execute(
+                "SELECT * FROM problem_groups WHERE app_id = ? AND fingerprint = ?",
                 (app_id, p.fingerprint),
-            ).fetchone()["id"]
+            ).fetchone()
+            group_id = group["id"]
             touched.add(group_id)
             conn.execute(
                 "INSERT INTO findings(report_id, group_id, occurrences, sample_json,"
@@ -75,16 +101,91 @@ def store(conn: sqlite3.Connection, report_id: str, app_id: str, problems: list[
                 (report_id, group_id, p.count, json.dumps(p.to_dict(), ensure_ascii=False),
                  p.first_seen_utc, p.last_seen_utc),
             )
+            fresh: list[str | None] = []
+            for key, when in p.occurrence_keys:
+                inserted = conn.execute(
+                    "INSERT INTO occurrences(group_id, key, report_id, when_utc, report_build, created_utc)"
+                    " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(group_id, key) DO NOTHING",
+                    (group_id, key, report_id, when, build, now),
+                ).rowcount == 1
+                if inserted:
+                    fresh.append(when or report["received_utc"])
+            if created:
+                _event(conn, group_id, "new_group", {"report_id": report_id, "class": p.klass}, now)
+                if p.klass in NEEDS_TRIAGE:
+                    conn.execute(
+                        "INSERT INTO jobs(kind, group_id, run_after_utc, created_utc, updated_utc)"
+                        " VALUES ('triage', ?, ?, ?, ?)",
+                        (group_id, now, now, now),
+                    )
+            elif group["status"] == "fixed" and _is_regression(group, fresh, build):
+                conn.execute(
+                    "UPDATE problem_groups SET status = 'regression', updated_utc = ? WHERE id = ?",
+                    (now, group_id),
+                )
+                _event(conn, group_id, "regression",
+                       {"report_id": report_id, "build": build, "new_occurrences": len(fresh)}, now)
         for group_id in touched:
-            conn.execute(
-                "UPDATE problem_groups SET"
-                " occurrence_count = (SELECT COALESCE(SUM(occurrences), 0) FROM findings WHERE group_id = :g),"
-                " report_count = (SELECT COUNT(*) FROM findings WHERE group_id = :g),"
-                " first_seen_utc = (SELECT MIN(first_seen_utc) FROM findings WHERE group_id = :g),"
-                " last_seen_utc = (SELECT MAX(last_seen_utc) FROM findings WHERE group_id = :g),"
-                " updated_utc = :now WHERE id = :g",
-                {"g": group_id, "now": now},
-            )
+            _recount(conn, group_id, now)
         conn.execute(
             "UPDATE reports SET status = 'parsed', parse_error = NULL WHERE id = ?", (report_id,)
         )
+
+
+def _is_regression(group: sqlite3.Row, fresh_times: list[str | None], build: int | None) -> bool:
+    """A new occurrence after the fix, from a build that should contain it."""
+    if not fresh_times:
+        return False
+    if group["fixed_in_build"] is not None and build is not None and build < group["fixed_in_build"]:
+        return False
+    fixed_utc = group["fixed_utc"] or ""
+    return any(t is not None and t > fixed_utc for t in fresh_times)
+
+
+def _recount(conn: sqlite3.Connection, group_id: int, now: str) -> None:
+    conn.execute(
+        "UPDATE problem_groups SET"
+        " occurrence_count = (SELECT COUNT(*) FROM occurrences WHERE group_id = :g),"
+        " report_count = (SELECT COUNT(DISTINCT report_id) FROM findings WHERE group_id = :g),"
+        " installation_count = (SELECT COUNT(DISTINCT r.installation_hash) FROM findings f"
+        "   JOIN reports r ON r.id = f.report_id WHERE f.group_id = :g),"
+        " first_seen_utc = (SELECT MIN(when_utc) FROM occurrences WHERE group_id = :g),"
+        " last_seen_utc = (SELECT MAX(when_utc) FROM occurrences WHERE group_id = :g),"
+        " updated_utc = :now WHERE id = :g",
+        {"g": group_id, "now": now},
+    )
+
+
+# --- lifecycle actions (CLI now, Telegram/web later) ---------------------------
+
+def latest_build(conn: sqlite3.Connection, app_id: str) -> int | None:
+    return conn.execute("SELECT MAX(app_build) FROM reports WHERE app_id = ?", (app_id,)).fetchone()[0]
+
+
+def mark_fixed(conn: sqlite3.Connection, group_id: int, build: int | None = None,
+               already_released: bool = False) -> int | None:
+    """Mark a group fixed. Default build: the next one after the latest seen
+    (fix just merged), or the latest seen when the fix is already released."""
+    group = conn.execute("SELECT * FROM problem_groups WHERE id = ?", (group_id,)).fetchone()
+    if group is None:
+        raise KeyError(group_id)
+    if build is None:
+        latest = latest_build(conn, group["app_id"])
+        build = latest if already_released or latest is None else latest + 1
+    now = utc_now()
+    with transaction(conn):
+        conn.execute(
+            "UPDATE problem_groups SET status = 'fixed', fixed_in_build = ?, fixed_utc = ?,"
+            " updated_utc = ? WHERE id = ?",
+            (build, now, now, group_id),
+        )
+        _event(conn, group_id, "fixed", {"build": build}, now)
+    return build
+
+
+def set_status(conn: sqlite3.Connection, group_id: int, status: str) -> None:
+    now = utc_now()
+    with transaction(conn):
+        conn.execute("UPDATE problem_groups SET status = ?, updated_utc = ? WHERE id = ?",
+                     (status, now, group_id))
+        _event(conn, group_id, status, {}, now)

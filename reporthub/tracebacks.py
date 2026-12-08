@@ -7,6 +7,7 @@ unindented exception line; frames without a header are ignored.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -36,6 +37,7 @@ class Traceback:
     exc_type: str
     message: str
     frames: list[Frame] = field(default_factory=list)
+    raw_hash: str = ""  # hash of the block text: identifies a log occurrence
 
     @property
     def own_frames(self) -> list[Frame]:
@@ -74,11 +76,15 @@ def _dotted(rel: str) -> str:
 def parse(text: str, own_markers: tuple[str, ...]) -> list[Traceback]:
     found: list[Traceback] = []
     frames: list[Frame] | None = None
+    block: list[str] = []
     for raw in text.splitlines():
         line = raw.rstrip("\r")
         if _HEADER in line:
             frames = []
+            block = []
             continue
+        if frames is not None:
+            block.append(line)
         if frames is None:
             continue
         frame = _FRAME.match(line)
@@ -90,7 +96,8 @@ def parse(text: str, own_markers: tuple[str, ...]) -> list[Traceback]:
             continue
         exc = _EXCEPTION.match(line)
         if exc and frames and (exc.group("message") is not None or _BARE_TYPE.search(exc.group("type"))):
-            found.append(Traceback(exc.group("type"), (exc.group("message") or "").strip(), frames))
+            digest = hashlib.sha256("\n".join(block).encode("utf-8", "replace")).hexdigest()[:16]
+            found.append(Traceback(exc.group("type"), (exc.group("message") or "").strip(), frames, digest))
             frames = None
     return found
 

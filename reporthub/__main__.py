@@ -1,48 +1,104 @@
 """Admin CLI: `python -m reporthub <command>`.
 
-  serve                         run the intake API
-  migrate                       create/upgrade the database
-  token create <app> [--label]  print a new upload token (shown once)
-  token list
-  token revoke <id>
+  serve                              run the intake API
+  worker                             run the background worker
+  run-queue                          process queued jobs until idle, then exit
+  migrate                            create/upgrade the database
+  token create <app> [--label] | list | revoke <id>
   analyze <zip> [--app ID] [--json]  parse an archive locally, no database
-  parse <report_id>             (re)parse a stored report into groups
+  parse <report_id>                  (re)parse a stored report into groups
+  models list | stats | set <entry>... | catalog | sync
+  group list [--all] | show <label|id> | fixed <label|id> [--build N] [--released]
+        | ignore <label|id>
+  triage <label|id>                  (re)run triage for a group now
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
 
-from . import db, parsing, tokens
+from . import db, fingerprint, models, parsing, tokens, triage
 from .config import load_settings
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="reporthub")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("serve")
-    sub.add_parser("migrate")
+    for name in ("serve", "worker", "run-queue", "migrate"):
+        sub.add_parser(name)
+
     token = sub.add_parser("token").add_subparsers(dest="action", required=True)
     create = token.add_parser("create")
     create.add_argument("app")
     create.add_argument("--label", default="")
     token.add_parser("list")
-    revoke = token.add_parser("revoke")
-    revoke.add_argument("id", type=int)
+    token.add_parser("revoke").add_argument("id", type=int)
+
     analyze = sub.add_parser("analyze")
     analyze.add_argument("zip", type=Path)
     analyze.add_argument("--app", default="video-descriptor")
     analyze.add_argument("--json", action="store_true")
-    parse = sub.add_parser("parse")
-    parse.add_argument("report_id")
-    args = parser.parse_args(argv)
+    sub.add_parser("parse").add_argument("report_id")
 
+    mdl = sub.add_parser("models").add_subparsers(dest="action", required=True)
+    mdl.add_parser("list")
+    mdl.add_parser("stats")
+    mdl.add_parser("catalog")
+    mdl.add_parser("sync")
+    mdl.add_parser("set").add_argument("entries", nargs="+")
+
+    grp = sub.add_parser("group").add_subparsers(dest="action", required=True)
+    grp.add_parser("list").add_argument("--all", action="store_true")
+    grp.add_parser("show").add_argument("group")
+    fixed = grp.add_parser("fixed")
+    fixed.add_argument("group")
+    fixed.add_argument("--build", type=int)
+    fixed.add_argument("--released", action="store_true",
+                       help="the fix is already in the latest build seen")
+    grp.add_parser("ignore").add_argument("group")
+
+    sub.add_parser("triage").add_argument("group")
+    return parser
+
+
+def find_group(conn: sqlite3.Connection, ref: str) -> sqlite3.Row:
+    if ref.isdigit():
+        row = conn.execute("SELECT * FROM problem_groups WHERE id = ?", (int(ref),)).fetchone()
+        if row:
+            return row
+    prefix = ref.removeprefix("rh:")
+    rows = conn.execute("SELECT * FROM problem_groups WHERE fingerprint LIKE ?", (prefix + "%",)).fetchall()
+    if len(rows) != 1:
+        raise SystemExit(f"group not found or ambiguous: {ref}")
+    return rows[0]
+
+
+def print_problems(problems) -> None:
+    for p in problems:
+        jobs = ",".join(j[:8] for j in p.jobs) or ",".join(p.sources)
+        print(f"{p.label}\t{p.klass}\t{p.count}\t{p.title}\t[{jobs}]")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    settings = load_settings()
+
+    if args.command == "serve":
+        from .api import main as serve
+
+        serve()
+        return 0
+    if args.command == "worker":
+        from .worker import main as work
+
+        work()
+        return 0
     if args.command == "analyze":
-        settings = load_settings()
         settings.tmp_dir.mkdir(parents=True, exist_ok=True)
         problems = parsing.extract_and_analyze(settings, args.app, args.zip, uuid.uuid4().hex)
         if args.json:
@@ -50,41 +106,84 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print_problems(problems)
         return 0
-
-    if args.command == "serve":
-        from .api import main as serve
-
-        serve()
+    if args.command == "models" and args.action == "catalog":
+        for m in models.fetch_free_text_models():
+            print(f"{m['entry']}\t{m['context_length']}\t{m['name']}")
         return 0
 
-    settings = load_settings()
+    settings.tmp_dir.mkdir(parents=True, exist_ok=True)
     db.migrate(settings.db_path)
     if args.command == "migrate":
         return 0
-
     conn = db.connect(settings.db_path)
     try:
-        if args.command == "parse":
-            print_problems(parsing.process_report(settings, conn, args.report_id))
-        elif args.action == "create":
+        return dispatch(args, settings, conn)
+    finally:
+        conn.close()
+
+
+def dispatch(args, settings, conn: sqlite3.Connection) -> int:
+    if args.command == "run-queue":
+        from .worker import recover_running, run_until_idle
+
+        recover_running(conn)
+        print(f"processed {run_until_idle(settings, conn)} job(s)")
+    elif args.command == "parse":
+        print_problems(parsing.process_report(settings, conn, args.report_id))
+    elif args.command == "token":
+        if args.action == "create":
             print(tokens.create_token(conn, args.app, args.label))
         elif args.action == "list":
             for row in tokens.list_tokens(conn):
                 state = f"revoked {row['revoked_utc']}" if row["revoked_utc"] else "active"
                 print(f"{row['id']}\t{row['app_id']}\t{row['label']}\t{row['created_utc']}\t{state}")
-        elif args.action == "revoke":
-            if not tokens.revoke_token(conn, args.id):
-                print("no such active token", file=sys.stderr)
-                return 1
-    finally:
-        conn.close()
+        elif not tokens.revoke_token(conn, args.id):
+            print("no such active token", file=sys.stderr)
+            return 1
+    elif args.command == "models":
+        if args.action == "list":
+            print("\n".join(models.get_queue(conn)))
+        elif args.action == "set":
+            print("\n".join(models.set_queue(conn, args.entries)))
+        elif args.action == "stats":
+            print(json.dumps(models.get_stats(conn), ensure_ascii=False, indent=2))
+        elif args.action == "sync":
+            available = [m["entry"] for m in models.fetch_free_text_models()]
+            print(json.dumps(models.sync_queue(conn, available), ensure_ascii=False, indent=2))
+    elif args.command == "group":
+        return group_command(args, conn)
+    elif args.command == "triage":
+        group = find_group(conn, args.group)
+        outcome = triage.run_triage(conn, group["id"])
+        print(json.dumps(outcome, ensure_ascii=False, indent=2))
     return 0
 
 
-def print_problems(problems) -> None:
-    for p in problems:
-        jobs = ",".join(j[:8] for j in p.jobs) or ",".join(p.sources)
-        print(f"{p.label}\t{p.klass}\t{p.count}\t{p.title}\t[{jobs}]")
+def group_command(args, conn: sqlite3.Connection) -> int:
+    if args.action == "list":
+        where = "" if args.all else " WHERE status NOT IN ('known', 'ignored')"
+        for g in conn.execute(f"SELECT * FROM problem_groups{where} ORDER BY id"):
+            print(f"{g['id']}\t{fingerprint.label(g['fingerprint'])}\t{g['status']}\t{g['class']}\t"
+                  f"{g['occurrence_count']}/{g['report_count']}/{g['installation_count']}\t{g['title']}")
+        return 0
+    group = find_group(conn, args.group)
+    if args.action == "show":
+        row = triage.latest_triage(conn, group["id"])
+        print(json.dumps({
+            "group": dict(group),
+            "triage": json.loads(row["result_json"]) if row else None,
+            "triage_source": row["source"] if row else None,
+            "triage_model": row["model"] if row else None,
+            "triage_attempts": json.loads(row["attempts_json"]) if row else None,
+        }, ensure_ascii=False, indent=2))
+        draft = triage.issue_draft(conn, group["id"])
+        print(f"\n=== issue draft: {draft['title']}  {draft['labels']}\n{draft['body']}")
+    elif args.action == "fixed":
+        build = parsing.mark_fixed(conn, group["id"], args.build, args.released)
+        print(f"fixed in build {build}")
+    elif args.action == "ignore":
+        parsing.set_status(conn, group["id"], "ignored")
+    return 0
 
 
 if __name__ == "__main__":

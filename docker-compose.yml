@@ -23,7 +23,28 @@ services:
       edge:
         aliases:
           - report-hub-app
-    # worker (stage 3) will be a second service from the same image.
+
+  # Same image: parse + triage queue. No ports, but needs the internet for
+  # OpenRouter, so it stays on edge (no published alias).
+  worker:
+    build:
+      context: .
+      args:
+        SECURITY_REFRESH: ${SECURITY_REFRESH:-unset}
+    command: ["python", "-m", "reporthub", "worker"]
+    restart: unless-stopped
+    user: "${REPORT_HUB_UID:-1000}:${REPORT_HUB_GID:-1000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REPORT_HUB_DATA_DIR: /data
+    volumes:
+      - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}:/data
+    healthcheck:
+      disable: true
+    networks:
+      - edge
 
 networks:
   edge:

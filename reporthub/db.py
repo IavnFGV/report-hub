@@ -92,6 +92,66 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX findings_group ON findings(group_id);
     """,
+    """
+    ALTER TABLE reports ADD COLUMN installation_hash TEXT;
+    ALTER TABLE jobs ADD COLUMN group_id INTEGER REFERENCES problem_groups(id);
+    ALTER TABLE jobs ADD COLUMN payload_json TEXT;
+
+    ALTER TABLE problem_groups ADD COLUMN installation_count INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE problem_groups ADD COLUMN fixed_in_build INTEGER;
+    ALTER TABLE problem_groups ADD COLUMN fixed_utc TEXT;
+    ALTER TABLE problem_groups ADD COLUMN issue_number INTEGER;
+    ALTER TABLE problem_groups ADD COLUMN duplicate_of INTEGER REFERENCES problem_groups(id);
+
+    -- Unique occurrences: the same job seen again in a later archive counts once.
+    CREATE TABLE occurrences (
+        id INTEGER PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES problem_groups(id),
+        key TEXT NOT NULL,
+        report_id TEXT NOT NULL REFERENCES reports(id),
+        when_utc TEXT,
+        report_build INTEGER,
+        created_utc TEXT NOT NULL,
+        UNIQUE (group_id, key)
+    );
+
+    -- Status changes worth telling the author about (Telegram reads them later).
+    CREATE TABLE group_events (
+        id INTEGER PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES problem_groups(id),
+        kind TEXT NOT NULL,
+        detail_json TEXT NOT NULL DEFAULT '{}',
+        created_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE triage (
+        id INTEGER PRIMARY KEY,
+        group_id INTEGER NOT NULL REFERENCES problem_groups(id),
+        source TEXT NOT NULL CHECK (source IN ('llm', 'fallback')),
+        model TEXT,
+        prompt_version TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        attempts_json TEXT NOT NULL DEFAULT '[]',
+        created_utc TEXT NOT NULL
+    );
+    CREATE INDEX triage_group ON triage(group_id);
+
+    CREATE TABLE ai_model_stats (
+        model TEXT PRIMARY KEY,
+        successes INTEGER NOT NULL DEFAULT 0,
+        failures INTEGER NOT NULL DEFAULT 0,
+        total_success_seconds REAL NOT NULL DEFAULT 0,
+        last_success_utc TEXT,
+        last_failure_utc TEXT,
+        last_error TEXT
+    );
+
+    CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_utc TEXT NOT NULL
+    );
+    """,
 ]
 
 
