@@ -27,6 +27,7 @@ VALID = {
 def no_real_network(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("REPORT_HUB_AI_MODELS", raising=False)
+    monkeypatch.delenv("REPORT_HUB_CODEX_DIR", raising=False)
 
     def refuse(*args, **kwargs):
         raise AssertionError("real network call in tests")
@@ -119,7 +120,9 @@ def test_fallback_without_key(client, token, conn, settings):
     group = code_bug_group(conn)
     outcome = triage.run_triage(conn, group["id"])
     assert outcome["source"] == "fallback"
-    assert outcome["attempts"][0]["error"] == "OPENROUTER_API_KEY is not set"
+    errors = [a["error"] for a in outcome["attempts"]]
+    assert errors[0] == "codex is not configured (REPORT_HUB_CODEX_DIR)"
+    assert set(errors[1:]) == {"OPENROUTER_API_KEY is not set"}
     assert code_bug_group(conn)["status"] == "triaged"
     draft = triage.issue_draft(conn, group["id"])
     assert fingerprint.label(group["fingerprint"]) in draft["labels"]

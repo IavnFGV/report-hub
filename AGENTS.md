@@ -47,6 +47,10 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
 - `reporthub/triage.py` — LLM triage: context (anonymized, no raw logs, no
   user description), strict `TriageResult`, model chain, fallback, scrubbing
   of model output (no @mentions / clickable links), `issue_draft()` built by the hub
+- `reporthub/codex.py` + `infra/codex-triager/` — Codex CLI (ChatGPT
+  subscription) in an isolated container: shared-folder jobs, heartbeat,
+  `--sandbox read-only` inside the source tree; `reporthub/sources.py` fetches
+  the reported version's code (only the app's registered repo, public tarball)
 - `reporthub/worker.py` — SQLite job queue (`parse`, `triage`); unknown kinds
   stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
@@ -84,6 +88,10 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   facts and numbers, no secrets/user data) and commit it there.
 
 ## Traps
+- `source` in an envelope is untrusted: code is fetched only from the repo in
+  `reporthub/apps.py`, never from an arbitrary repo named by a report.
+- The Codex container holds the ChatGPT login (`~/.codex/auth.json`): keep it
+  free of hub secrets; model output is scrubbed (JWT/keys) before storage.
 - Tests must never reach OpenRouter: `tests/test_triage.py` replaces the
   transport with a function that fails; pass `transport=` explicitly.
 - Changing normalization or signature rules changes fingerprints and splits

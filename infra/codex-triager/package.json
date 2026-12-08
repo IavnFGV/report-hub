@@ -1,0 +1,8 @@
+{
+  "name": "codex-triager",
+  "private": true,
+  "description": "Codex CLI for the Report Hub triager container",
+  "dependencies": {
+    "@openai/codex": "0.172.0"
+  }
+}

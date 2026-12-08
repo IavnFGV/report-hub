@@ -18,15 +18,16 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Callable, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from . import fingerprint, models, rules
+from . import codex, fingerprint, models, rules, sources
 from .anonymize import Anonymizer
 from .db import transaction, utc_now
 
-PROMPT_VERSION = "triage-v2"
+PROMPT_VERSION = "triage-v3"
 REQUEST_TIMEOUT = 120
 DEFAULT_OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
@@ -53,7 +54,17 @@ class TriageResult(BaseModel):
     fix_directions: list[str] = Field(default_factory=list, max_length=6)
     confidence: float = Field(ge=0, le=1)
     duplicate_of: str | None = None
+    code_refs: list[str] = Field(default_factory=list, max_length=10)
     issue: IssueText
+
+    @field_validator("fix_directions", "code_refs", mode="before")
+    @classmethod
+    def _trim_lists(cls, value, info):
+        # A generous answer is still a good answer: keep the first items.
+        if isinstance(value, list):
+            limit = 6 if info.field_name == "fix_directions" else 10
+            return [str(x)[:400] for x in value[:limit]]
+        return value
 
     def dump(self) -> dict:
         return self.model_dump(by_alias=True)
@@ -153,7 +164,21 @@ SYSTEM_PROMPT = """Ты — агент триажа ошибок приложе�
 Ответь ТОЛЬКО одним JSON-объектом без пояснений:
 {"summary": str, "class": str, "severity": str, "module": str,
  "root_cause": str, "fix_directions": [str], "confidence": 0..1,
- "duplicate_of": str|null, "issue": {"title": str, "body_markdown": str}}"""
+ "duplicate_of": str|null, "code_refs": [str],
+ "issue": {"title": str, "body_markdown": str}}
+code_refs — места в коде "путь:строка", если ты видел код; иначе []."""
+
+CODEX_WITH_SOURCE = """
+
+Исходники именно этой версии приложения лежат в текущей рабочей папке
+(только чтение). Найди функции из signature, прочитай код и объясни механизм
+по коду, с путями и строками в code_refs. Ничего не изменяй и не запускай,
+кроме чтения и поиска. Последнее сообщение — только JSON-объект."""
+
+CODEX_WITHOUT_SOURCE = """
+
+Исходников этой версии нет: разбирай только по данным. Последнее сообщение —
+только JSON-объект."""
 
 
 def build_messages(context: dict) -> list[dict]:
@@ -231,9 +256,37 @@ def fallback_result(context: dict) -> TriageResult:
 
 # --- orchestration --------------------------------------------------------------
 
+def codex_prompt(context: dict, messages: list[dict], source: Path | None) -> str:
+    tail = CODEX_WITH_SOURCE if source is not None else CODEX_WITHOUT_SOURCE
+    return messages[0]["content"] + tail + "\n\n" + messages[1]["content"]
+
+
+def call_codex(conn: sqlite3.Connection, group_id: int, entry: str, context: dict,
+               messages: list[dict], runner=None) -> str:
+    root = codex.shared_dir()
+    if root is None:
+        raise TriageError("codex is not configured (REPORT_HUB_CODEX_DIR)")
+    source_dir = None
+    app = conn.execute("SELECT app_id FROM problem_groups WHERE id = ?", (group_id,)).fetchone()["app_id"]
+    resolved = sources.resolve(app, context.get("source"))
+    try:
+        codex.check_available(root)
+        if resolved:
+            source_dir = sources.fetch(root / "sources", *resolved)
+    except codex.CodexUnavailable as exc:
+        raise TriageError(str(exc)) from None
+    except sources.SourceError:
+        source_dir = None  # still useful without code
+    model = models.split_entry(entry)[1] or None
+    try:
+        return (runner or codex.run)(root, codex_prompt(context, messages, source_dir), source_dir, model)
+    except codex.CodexUnavailable as exc:
+        raise TriageError(str(exc)) from None
+
+
 def run_triage(conn: sqlite3.Connection, group_id: int, transport: Transport | None = None,
-               api_key: str | None = None) -> dict:
-    """Triage one group; always stores a result (LLM or fallback)."""
+               api_key: str | None = None, codex_runner=None) -> dict:
+    """Triage one group along the model queue; always stores a result."""
     transport = transport or openrouter_transport
     api_key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
     context = group_context(conn, group_id)
@@ -242,24 +295,29 @@ def run_triage(conn: sqlite3.Connection, group_id: int, transport: Transport | N
     attempts: list[dict] = []
     result: TriageResult | None = None
     used_model = None
-    if not api_key:
-        attempts.append({"model": None, "error": "OPENROUTER_API_KEY is not set"})
-    elif not queue:
+    messages = build_messages(context)
+    if not queue:
         attempts.append({"model": None, "error": "model queue is empty"})
-    else:
-        messages = build_messages(context)
-        for entry in queue:
-            started = time.monotonic()
-            try:
-                result = parse_answer(transport(entry, messages, api_key), allowed)
-            except TriageError as exc:
-                models.record_result(conn, entry, ok=False, seconds=time.monotonic() - started, error=str(exc))
-                attempts.append({"model": entry, "error": str(exc)})
-                continue
-            models.record_result(conn, entry, ok=True, seconds=time.monotonic() - started)
-            attempts.append({"model": entry, "error": None})
-            used_model = entry
-            break
+    for entry in queue:
+        provider = models.split_entry(entry)[0]
+        if provider == "openrouter" and not api_key:
+            attempts.append({"model": entry, "error": "OPENROUTER_API_KEY is not set"})
+            continue
+        started = time.monotonic()
+        try:
+            if provider == "codex":
+                content = call_codex(conn, group_id, entry, context, messages, codex_runner)
+            else:
+                content = transport(entry, messages, api_key)
+            result = parse_answer(content, allowed)
+        except TriageError as exc:
+            models.record_result(conn, entry, ok=False, seconds=time.monotonic() - started, error=str(exc))
+            attempts.append({"model": entry, "error": str(exc)})
+            continue
+        models.record_result(conn, entry, ok=True, seconds=time.monotonic() - started)
+        attempts.append({"model": entry, "error": None})
+        used_model = entry
+        break
     source = "llm" if result is not None else "fallback"
     result = _scrub(result or fallback_result(context))
     store_result(conn, group_id, source, used_model, result, attempts)
@@ -282,6 +340,7 @@ def _scrub(result: TriageResult) -> TriageResult:
     for key in ("summary", "module", "root_cause"):
         data[key] = anon.scrub(data[key])
     data["fix_directions"] = [anon.scrub(x)[:400] for x in data["fix_directions"]]
+    data["code_refs"] = [anon.scrub(x)[:200] for x in data.get("code_refs", [])]
     data["issue"] = {
         "title": anon.scrub(data["issue"]["title"]).replace("@", "@​"),
         "body_markdown": sanitize_markdown(anon.scrub(data["issue"]["body_markdown"])),
@@ -346,13 +405,17 @@ def issue_draft(conn: sqlite3.Connection, group_id: int) -> dict:
     if context["first_seen_utc"]:
         lines.append(f"**Впервые / последний раз:** {context['first_seen_utc']} / {context['last_seen_utc']}")
     if analysis_by:
-        lines += ["", f"### Разбор (автоматический, `{models.split_entry(analysis_by)[1]}`)", "",
+        by = models.split_entry(analysis_by)
+        by_name = by[1] if by[0] == "openrouter" else f"Codex{(' ' + by[1]) if by[1] else ''}, по коду версии"
+        lines += ["", f"### Разбор (автоматический, `{by_name}`)", "",
                   result.issue.body_markdown]
         if result.root_cause:
             lines += ["", f"**Вероятная причина:** {sanitize_markdown(result.root_cause)}"]
         if result.fix_directions:
             lines += ["", "**Направления исправления:**"]
             lines += [f"- {sanitize_markdown(x)}" for x in result.fix_directions]
+        if result.code_refs:
+            lines += ["", "**Где смотреть:** " + ", ".join(f"`{x.replace('`', '')}`" for x in result.code_refs)]
     lines += ["", "### Сигнатура", "", "```"]
     if context["exception_type"]:
         lines.append(f"{context['exception_type']}: {context['message'][:1500]}")

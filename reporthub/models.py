@@ -1,7 +1,8 @@
 """Triage model queue: stored order, per-model stats, sync with the catalog.
 
-Entries look like "openrouter:<model id>". Only ":free" OpenRouter models are
-allowed, so a model that stops being free fails instead of charging.
+Entries: "codex" or "codex:<model>" (Codex CLI on the ChatGPT subscription,
+reads the reported version's code) and "openrouter:<model id>" (only ":free"
+models, so a model that stops being free fails instead of charging).
 Mirrors englishbot/ai_models.py.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import urllib.request
 
@@ -18,12 +20,13 @@ QUEUE_SETTING = "ai_model_queue"
 KNOWN_FREE_SETTING = "ai_known_free_models"
 MAX_QUEUE_LENGTH = 10
 DEFAULT_QUEUE = (
+    "codex",
     "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
     "openrouter:nvidia/nemotron-3.5-super-vl:free",
     "openrouter:google/gemma-4-31b-it:free",
 )
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
-PROVIDERS = ("openrouter",)
+PROVIDERS = ("openrouter", "codex")
 
 
 def split_entry(entry: str) -> tuple[str, str]:
@@ -35,6 +38,8 @@ def is_allowed(entry: str) -> bool:
     if not isinstance(entry, str) or not 0 < len(entry) <= 200:
         return False
     provider, model = split_entry(entry)
+    if provider == "codex":  # ChatGPT subscription; optional model name
+        return re.fullmatch(r"[A-Za-z0-9._-]{0,60}", model) is not None
     if provider not in PROVIDERS or not model:
         return False
     return model.endswith(":free")

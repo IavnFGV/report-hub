@@ -11,3 +11,8 @@ services:
   worker:
     volumes: !override
       - ./.data:/data
+      - ./.data/codex:/codex
+  codex-triager:
+    volumes: !override
+      - ./.data/codex:/work
+      - ./.data/codex-home:/home/node/.codex
