@@ -2,6 +2,10 @@
 
 ## 2026-12-08 — CI и поиск похожих issue
 
+- Секреты в репозитории зашифрованными (`deploy/secrets.env`, `enc:` мастер-ключом
+  infra-vps, как `config/notify.env` в infra-vps); `deploy/render-env.sh` собирает
+  из них `.env` на сервере. Проверено: расшифровка даёт исходные значения.
+
 - CI (`.github/workflows/ci.yml`) на каждый push: тесты, `pip-audit`, сборка образа хаба
   с проверкой `/health`, сборка `codex-triager` с проверкой флагов `codex exec`
   (включая `--sandbox read-only`). Dependabot: pip, npm, docker, actions.

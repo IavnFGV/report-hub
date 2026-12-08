@@ -82,7 +82,10 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 ## Rules
 - Real user archives and any user data never go to git; test fixtures are
   synthetic (built in `tests/conftest.py`). `*.zip` is git-ignored.
-- Secrets only in `.env` on the server; never print them in chat or logs.
+- Secrets: committed only encrypted in `deploy/secrets.env` (`enc:` with the
+  infra-vps master key, `~/projects/infra-vps/scripts/encrypt-value.sh`); the
+  deploy renders `.env` via `deploy/render-env.sh`. Never print plain values.
+  The repo is public: if the master key leaks, rotate the tokens themselves.
 - Report contents are untrusted input (archives, manifests, and later the LLM).
 - The user's description never leaves the hub (not in issues, not to LLMs).
 - VPS contract (infra-vps): compose without `container_name`, `expose` not

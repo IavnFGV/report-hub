@@ -222,7 +222,7 @@ chat/user id, кнопки подтверждения по образцу `secur
 | 3 | Worker + очередь + LLM-триаж (OpenRouter `:free`, цепочка, JSON-схема, деградация без LLM) | локальный прогон на реальном архиве: валидный JSON; при отключённом ключе флоу доходит до черновика |
 | 4 | GitHub + Telegram-подтверждение, дедупликация по метке | проверено на тестовом приватном репозитории |
 | 5 | Веб-интерфейс за паролем | список, отчёт, группа, триаж, кнопка «создать issue» |
-| 6 | Деплой: workflow, `.env` на сервере, `registry/services/report-hub.env` в infra-vps (+ CHANGELOG infra-vps) | `curl https://report-hub-…/health` ок, загрузка с локальной машины проходит |
+| 6 | Деплой: workflow, `.env` на сервере из `deploy/secrets.env` (`enc:`, мастер-ключ infra-vps; `deploy/render-env.sh`), `registry/services/report-hub.env` в infra-vps (+ CHANGELOG infra-vps) | `curl https://report-hub-…/health` ок, загрузка с локальной машины проходит |
 | 7 | **Приёмка** на реальном архиве | issue создан в `IavnFGV/video-descriptor` |
 | 8 | Исправление MAX_PATH в video-descriptor по тикету (отдельная ветка, правила репозитория) | тикет закрыт коммитом |
 
