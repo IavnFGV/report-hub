@@ -308,3 +308,17 @@ def test_unknown_similar_issue_is_dropped(client, token, conn, settings, apis):
     assert out["result"]["similar_issue"] is None
     _, buttons = notify.render(conn, group["id"], "new")
     assert buttons[0][0][1] == f"rh:create:{group['id']}"
+
+
+def test_backup_snapshot_is_consistent_and_pruned(settings, conn):
+    import gzip
+    import sqlite3 as sq
+    from reporthub import backup
+
+    conn.execute("INSERT OR IGNORE INTO apps VALUES ('x', 'now')")
+    paths = [backup.snapshot(settings, keep=2) for _ in range(3)]
+    kept = sorted(backup.backup_dir(settings).iterdir())
+    assert len(kept) <= 2 and paths[-1] in kept
+    restored = settings.data_dir / "restored.sqlite3"
+    restored.write_bytes(gzip.decompress(paths[-1].read_bytes()))
+    assert sq.connect(restored).execute("SELECT COUNT(*) FROM apps WHERE id = 'x'").fetchone()[0] == 1

@@ -51,10 +51,18 @@ def _github_sync(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row)
         log.info("issue #%s closed -> %s", change["number"], change["outcome"])
 
 
+def _backup(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
+    from . import backup
+
+    log.info("backup written: %s", backup.snapshot(settings).name)
+
+
 HANDLERS: dict[str, Handler] = {
     "parse": _parse, "triage": _triage, "notify": _notify, "github_sync": _github_sync,
+    "backup": _backup,
 }
 SYNC_INTERVAL_SECONDS = 1800
+BACKUP_INTERVAL_SECONDS = 6 * 3600
 
 
 def enqueue(conn: sqlite3.Connection, kind: str, *, group_id: int | None = None,
@@ -154,6 +162,7 @@ def main() -> None:
     while not stopping:
         if os.environ.get("GITHUB_TOKEN"):
             ensure_periodic(conn, "github_sync", SYNC_INTERVAL_SECONDS)
+        ensure_periodic(conn, "backup", BACKUP_INTERVAL_SECONDS)
         if not run_once(settings, conn):
             time.sleep(POLL_SECONDS)
     conn.close()

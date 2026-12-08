@@ -71,7 +71,9 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 `reports/<id>/attachment.zip`, `tmp/` (upload spool, same filesystem).
 
 ## Commands
-- CI: `.github/workflows/ci.yml` (tests, pip-audit, both images); deploy is stage 6
+- CI/CD: `.github/workflows/ci.yml` (tests, pip-audit, both images; `deploy` on
+  `main` over SSH, secrets `VPS_*`); service card `infra/service.env`; backups:
+  `reporthub/backup.py` + `infra/scheduled-tasks/backup-to-drive-sync.sh`
 - Tests: `python -m pytest` (venv: `uv venv && uv pip install -r requirements-dev.txt`)
 - Local stack: `docker network create edge` (once), then
   `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`

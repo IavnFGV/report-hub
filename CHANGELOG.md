@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-08 — этап 6 (подготовка): деплой и бэкапы
+
+- Job `deploy` в CI: push в `main` → тесты и образы → SSH на VPS → `git merge --ff-only`,
+  `.env` из `deploy/secrets.env`, папки данных (uid 1000), `docker compose build --pull`,
+  `up --wait`, регистрация `infra-vps-register` (`infra/service.env`,
+  `report-hub-<ip>.nip.io`, HTTPS). Еженедельная пересборка (понедельник).
+- Бэкап: worker раз в 6 ч делает согласованный снимок SQLite (`backup` API) в
+  `<data>/backups/*.sqlite3.gz`, хранит 14; задача `backup-to-drive-sync` (каждый час)
+  копирует снимки и исходные архивы отчётов в `/srv/drive-sync/services/report-hub`,
+  откуда infra-vps отправляет их на Google Drive.
+
 ## 2026-12-08 — CI и поиск похожих issue
 
 - Секреты в репозитории зашифрованными (`deploy/secrets.env`, `enc:` мастер-ключом

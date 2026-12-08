@@ -8,6 +8,9 @@ on:
     branches:
       - main
   workflow_dispatch:
+  # Weekly rebuild + redeploy of main: fresh base images pick up security fixes.
+  schedule:
+    - cron: "41 2 * * 1"
 
 permissions:
   contents: read
@@ -73,3 +76,70 @@ jobs:
           if docker run --rm codex-triager-ci sh -c 'command -v npm'; then
             echo "npm must not be in the image"; exit 1
           fi
+
+  deploy:
+    needs: [test, hub-image, codex-triager-image]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    concurrency:
+      group: deploy-report-hub-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_SHA: ${{ github.sha }}
+    steps:
+      - name: Require trusted SSH host fingerprint
+        env:
+          VPS_HOST_FINGERPRINT: ${{ secrets.VPS_HOST_FINGERPRINT }}
+        run: test -n "$VPS_HOST_FINGERPRINT"
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          port: ${{ secrets.VPS_PORT }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          fingerprint: ${{ secrets.VPS_HOST_FINGERPRINT }}
+          envs: DEPLOY_SHA
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            SERVICE_NAME="report-hub"
+            SERVICE_DIR="/opt/dockge/stacks/${SERVICE_NAME}"
+            DATA_ROOT="/srv/services/${SERVICE_NAME}"
+            REPO_URL="https://github.com/${{ github.repository }}.git"
+            REGISTER_HELPER="/usr/local/bin/infra-vps-register"
+
+            sudo mkdir -p "${SERVICE_DIR}"
+            sudo chown "${USER}:${USER}" "${SERVICE_DIR}"
+            if [ ! -d "${SERVICE_DIR}/.git" ]; then
+              git clone --branch main --single-branch "${REPO_URL}" "${SERVICE_DIR}"
+            fi
+            cd "${SERVICE_DIR}"
+            test "$(git branch --show-current)" = main
+            git fetch --no-tags origin "${DEPLOY_SHA}"
+            if [ "$(git rev-parse HEAD)" != "${DEPLOY_SHA}" ] && git merge-base --is-ancestor "${DEPLOY_SHA}" HEAD; then
+              echo "[deploy] ${DEPLOY_SHA} is older than deployed $(git rev-parse --short HEAD); skipping"
+              exit 0
+            fi
+            git merge --ff-only "${DEPLOY_SHA}"
+            echo "[deploy] revision $(git rev-parse --short HEAD)"
+
+            # Secrets: committed encrypted, rendered with the infra-vps master key.
+            deploy/render-env.sh deploy/secrets.env .env
+
+            # Data (uid 1000 = deploy = container user = node in codex-triager).
+            sudo mkdir -p "${DATA_ROOT}/reports" "${DATA_ROOT}/tmp" "${DATA_ROOT}/backups" \
+              "${DATA_ROOT}/codex/jobs" "${DATA_ROOT}/codex/results" "${DATA_ROOT}/codex/sources" \
+              "${DATA_ROOT}/codex-home" "/srv/drive-sync/services/${SERVICE_NAME}"
+            sudo chown -R 1000:1000 "${DATA_ROOT}" "/srv/drive-sync/services/${SERVICE_NAME}"
+            sudo chmod 700 "${DATA_ROOT}" "${DATA_ROOT}/codex-home"
+
+            docker network inspect edge >/dev/null 2>&1 || docker network create edge
+            docker compose build --pull --build-arg SECURITY_REFRESH="$(date -u +%Y%m%dT%H%M%S)"
+            docker compose up -d --no-build --wait --wait-timeout 120
+            docker compose ps
+            docker compose exec -T api python -m reporthub migrate
+
+            sudo "${REGISTER_HELPER}" --card "${SERVICE_DIR}/infra/service.env" --service-dir "${SERVICE_DIR}"
+            docker image prune -f >/dev/null
