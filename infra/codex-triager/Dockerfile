@@ -1,6 +1,6 @@
 # Codex triager: Codex CLI that reads the reported version's code for Report Hub.
 # No hub secrets, no database; see triager.py for the shared-folder protocol.
-FROM node:22-slim
+FROM node:26-slim
 
 # infra-vps requirement: a per-build value re-runs the upgrade layer.
 ARG SECURITY_REFRESH=unset
