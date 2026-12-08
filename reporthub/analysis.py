@@ -23,6 +23,7 @@ class Occurrence:
     extra: str = ""  # raw context for rules, e.g. the job's user-facing error
     job_id: str | None = None
     when_utc: str | None = None
+    build: int | None = None  # build that ran the operation, when known
 
 
 @dataclass
@@ -30,6 +31,7 @@ class ArchiveScan:
     occurrences: list[Occurrence]
     installation: str | None = None  # raw; only its hash is stored
     success_times: list[str] = field(default_factory=list)  # finished_utc of done jobs
+    warnings: list[str] = field(default_factory=list)  # e.g. invalid event lines
 
 
 @dataclass
@@ -50,7 +52,7 @@ class Problem:
     last_seen_utc: str | None = None
     # Done jobs that finished after the last failure: "maybe already fixed".
     successes_after_last: int | None = None
-    occurrence_keys: list[tuple[str, str | None]] = field(default_factory=list)
+    occurrence_keys: list[tuple[str, str | None, int | None]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -102,7 +104,7 @@ def build_problems(app_id: str, scan: ArchiveScan, adapter_rules: tuple[rules.Ru
                 path_lengths=fingerprint.path_lengths(tb.message if tb else occ.message),
             )
         problem.count += 1
-        problem.occurrence_keys.append((occ.key, occ.when_utc))
+        problem.occurrence_keys.append((occ.key, occ.when_utc, occ.build))
         if occ.job_id and occ.job_id not in problem.jobs:
             problem.jobs.append(occ.job_id)
         if occ.source not in problem.sources:
@@ -122,14 +124,21 @@ def build_problems(app_id: str, scan: ArchiveScan, adapter_rules: tuple[rules.Ru
 
 
 def scan_dir(app_id: str, root: Path) -> tuple[ArchiveScan, list[Problem]]:
+    """report-hub/ folder if present (any app), else the app's legacy adapter."""
+    from . import apps, bundle
     from .adapters import get_adapter
 
-    adapter = get_adapter(app_id)
-    if adapter is None:
-        return ArchiveScan([]), []
+    config = apps.get(app_id)
     anonymizer = Anonymizer()
-    scan = adapter.scan(root, anonymizer)
-    return scan, build_problems(app_id, scan, adapter.rules, anonymizer)
+    if bundle.has_bundle(root):
+        scan, errors = bundle.scan(root, config, anonymizer)
+        scan.warnings += errors
+    else:
+        adapter = get_adapter(app_id)
+        if adapter is None:
+            return ArchiveScan([], warnings=["no report-hub/ folder and no legacy adapter"]), []
+        scan = adapter.scan(root, anonymizer)
+    return scan, build_problems(app_id, scan, config.rules, anonymizer)
 
 
 def analyze_dir(app_id: str, root: Path) -> list[Problem]:

@@ -6,6 +6,7 @@
   migrate                            create/upgrade the database
   token create <app> [--label] | list | revoke <id>
   analyze <zip> [--app ID] [--json]  parse an archive locally, no database
+  validate <zip>                     check a report-hub/ bundle against the format
   parse <report_id>                  (re)parse a stored report into groups
   models list | stats | set <entry>... | catalog | sync
   group list [--all] | show <label|id> | fixed <label|id> [--build N] [--released]
@@ -44,6 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     analyze.add_argument("--app", default="video-descriptor")
     analyze.add_argument("--json", action="store_true")
     sub.add_parser("parse").add_argument("report_id")
+    sub.add_parser("validate").add_argument("zip", type=Path)
 
     mdl = sub.add_parser("models").add_subparsers(dest="action", required=True)
     mdl.add_parser("list")
@@ -106,6 +108,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print_problems(problems)
         return 0
+    if args.command == "validate":
+        from .bundle import validate_zip
+
+        result = validate_zip(args.zip)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
     if args.command == "models" and args.action == "catalog":
         for m in models.fetch_free_text_models():
             print(f"{m['entry']}\t{m['context_length']}\t{m['name']}")

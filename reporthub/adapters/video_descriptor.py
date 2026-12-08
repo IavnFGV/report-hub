@@ -8,22 +8,15 @@ jobs/worker.log.
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import rules, tracebacks
+from .. import apps, tracebacks
 from ..analysis import Adapter, ArchiveScan, Occurrence
 from ..anonymize import Anonymizer
 
 _MAX_TEXT = 32 * 1024 * 1024
 _FAILED = {"error", "failed"}
-
-VD_RULES: tuple[rules.Rule, ...] = rules.GENERIC_RULES + (
-    rules.Rule("external/lm-studio-unavailable", rules.EXTERNAL, "LM Studio недоступен",
-               re.compile(r"LM Studio недоступен|LM Studio (?:is )?unavailable", re.I)),
-)
-
 
 def _read_text(path: Path) -> str:
     with open(path, "rb") as fh:
@@ -48,8 +41,11 @@ def _iso(ts) -> str | None:
 
 
 class VideoDescriptorAdapter(Adapter):
+    """Legacy layout (support archives up to build 17, before report-hub/)."""
+
     def __init__(self) -> None:
-        super().__init__("video-descriptor", ("video_descriptor", "windows-app"), VD_RULES)
+        config = apps.get("video-descriptor")
+        super().__init__(config.app_id, config.own_markers, config.rules)
 
     def scan(self, root: Path, anonymizer: Anonymizer) -> ArchiveScan:
         report = _read_json(root / "report.json")

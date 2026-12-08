@@ -73,8 +73,11 @@ def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, prob
     report_id, app_id, build = report["id"], report["app_id"], report["app_build"]
     now = utc_now()
     with transaction(conn):
-        conn.execute("UPDATE reports SET installation_hash = ? WHERE id = ?",
-                     (_hash(scan.installation), report_id))
+        conn.execute(
+            "UPDATE reports SET installation_hash = ?, source_json = ?, parse_warnings_json = ? WHERE id = ?",
+            (_hash(scan.installation), json.dumps(report_source(report)),
+             json.dumps(scan.warnings[:50], ensure_ascii=False) if scan.warnings else None, report_id),
+        )
         touched = {
             row["group_id"]
             for row in conn.execute("SELECT group_id FROM findings WHERE report_id = ?", (report_id,))
@@ -101,15 +104,17 @@ def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, prob
                 (report_id, group_id, p.count, json.dumps(p.to_dict(), ensure_ascii=False),
                  p.first_seen_utc, p.last_seen_utc),
             )
-            fresh: list[str | None] = []
-            for key, when in p.occurrence_keys:
+            fresh: list[tuple[str, int | None]] = []
+            for key, when, occ_build in p.occurrence_keys:
+                # The event's own build wins; old jobs without one get the report's.
+                effective = occ_build if occ_build is not None else build
                 inserted = conn.execute(
                     "INSERT INTO occurrences(group_id, key, report_id, when_utc, report_build, created_utc)"
                     " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(group_id, key) DO NOTHING",
-                    (group_id, key, report_id, when, build, now),
+                    (group_id, key, report_id, when, effective, now),
                 ).rowcount == 1
                 if inserted:
-                    fresh.append(when or report["received_utc"])
+                    fresh.append((when or report["received_utc"], effective))
             if created:
                 _event(conn, group_id, "new_group", {"report_id": report_id, "class": p.klass}, now)
                 if p.klass in NEEDS_TRIAGE:
@@ -118,7 +123,7 @@ def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, prob
                         " VALUES ('triage', ?, ?, ?, ?)",
                         (group_id, now, now, now),
                     )
-            elif group["status"] == "fixed" and _is_regression(group, fresh, build):
+            elif group["status"] == "fixed" and _is_regression(group, fresh):
                 conn.execute(
                     "UPDATE problem_groups SET status = 'regression', updated_utc = ? WHERE id = ?",
                     (now, group_id),
@@ -132,14 +137,30 @@ def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, prob
         )
 
 
-def _is_regression(group: sqlite3.Row, fresh_times: list[str | None], build: int | None) -> bool:
+def report_source(report: sqlite3.Row) -> dict | None:
+    """Code of the report: the envelope's source, completed from the registry."""
+    from . import apps
+
+    envelope = json.loads(report["envelope_json"])
+    source = dict(envelope.get("source") or {})
+    config = apps.get(report["app_id"])
+    source.setdefault("repo", config.repo)
+    if not source.get("ref") and not source.get("commit"):
+        source["ref"] = config.source_ref(envelope.get("version"), envelope.get("build"))
+    source = {k: v for k, v in source.items() if v}
+    return source if source.get("repo") and (source.get("ref") or source.get("commit")) else None
+
+
+def _is_regression(group: sqlite3.Row, fresh: list[tuple[str, int | None]]) -> bool:
     """A new occurrence after the fix, from a build that should contain it."""
-    if not fresh_times:
-        return False
-    if group["fixed_in_build"] is not None and build is not None and build < group["fixed_in_build"]:
-        return False
     fixed_utc = group["fixed_utc"] or ""
-    return any(t is not None and t > fixed_utc for t in fresh_times)
+    fixed_build = group["fixed_in_build"]
+    for when, occ_build in fresh:
+        if fixed_build is not None and occ_build is not None and occ_build < fixed_build:
+            continue
+        if when > fixed_utc:
+            return True
+    return False
 
 
 def _recount(conn: sqlite3.Connection, group_id: int, now: str) -> None:

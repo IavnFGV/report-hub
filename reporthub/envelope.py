@@ -24,6 +24,14 @@ class Kind(str, Enum):
     crash = "crash"
 
 
+class Source(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+    repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    ref: str | None = Field(default=None, max_length=200)
+    commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{7,40}$")
+
+
 class Envelope(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
@@ -35,6 +43,16 @@ class Envelope(BaseModel):
     description: str = Field(default="", max_length=20_000)
     created_utc: datetime
     contact: str | None = Field(default=None, max_length=200)
+    installation_id: str | None = Field(default=None, max_length=64)
+    source: Source | None = None
+    platform: dict[str, str] | None = None
+
+    @field_validator("platform")
+    @classmethod
+    def _small_platform(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is not None and (len(value) > 10 or any(len(v) > 100 for v in value.values())):
+            raise ValueError("platform must be a few short strings")
+        return value
 
     @field_validator("created_utc")
     @classmethod
@@ -101,6 +119,13 @@ DERIVERS: dict[str, Callable[[Path, ArchiveLimits], Envelope]] = {
 
 
 def derive(app_id: str, zip_path: Path, limits: ArchiveLimits) -> Envelope:
+    # Any app: report-hub/envelope.json inside the archive (docs/report-format.md).
+    try:
+        raw = archive.read_member(zip_path, "report-hub/envelope.json", _REPORT_JSON_MAX)
+    except archive.ArchiveError:
+        raw = None
+    if raw is not None:
+        return parse_manifest(raw)
     deriver = DERIVERS.get(app_id)
     if deriver is None:
         raise EnvelopeError(f"manifest is required for app {app_id!r}")

@@ -67,7 +67,7 @@ def group_context(conn: sqlite3.Connection, group_id: int) -> dict:
     if g is None:
         raise KeyError(group_id)
     latest = conn.execute(
-        "SELECT f.sample_json, r.app_version, r.app_build FROM findings f"
+        "SELECT f.sample_json, r.app_version, r.app_build, r.source_json FROM findings f"
         " JOIN reports r ON r.id = f.report_id WHERE f.group_id = ?"
         " ORDER BY r.received_utc DESC LIMIT 1",
         (group_id,),
@@ -93,6 +93,7 @@ def group_context(conn: sqlite3.Connection, group_id: int) -> dict:
         "last_seen_utc": g["last_seen_utc"],
         "successful_jobs_after_last_failure": sample.get("successes_after_last"),
         "similar_groups": similar_groups(conn, g, signature),
+        "source": json.loads(latest["source_json"]) if latest and latest["source_json"] else None,
     }
 
 

@@ -1,0 +1,56 @@
+"""Registry of onboarded applications. A new app is an entry here plus the
+`report-hub/` folder in its reports (docs/report-format.md); no other code."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from . import rules
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    app_id: str
+    # Path segments that mark the app's own code in traceback frames.
+    own_markers: tuple[str, ...] = ()
+    repo: str | None = None  # GitHub "owner/name"
+    # Tag of a build, e.g. "v{version}-build.{build:04}"; None = no tags.
+    tag_template: str | None = None
+    extra_rules: tuple[rules.Rule, ...] = field(default_factory=tuple)
+
+    @property
+    def rules(self) -> tuple[rules.Rule, ...]:
+        # App rules first: they are more specific.
+        return self.extra_rules + rules.GENERIC_RULES
+
+    def source_ref(self, version: str | None, build: int | None) -> str | None:
+        if not self.tag_template or version is None:
+            return None
+        if "{build" in self.tag_template and build is None:
+            return None
+        return self.tag_template.format(version=version, build=build)
+
+
+REGISTRY: dict[str, AppConfig] = {
+    "video-descriptor": AppConfig(
+        app_id="video-descriptor",
+        own_markers=("video_descriptor", "windows-app"),
+        repo="IavnFGV/video-descriptor",
+        tag_template="v{version}-build.{build:04}",
+        extra_rules=(
+            rules.Rule("external/lm-studio-unavailable", rules.EXTERNAL, "LM Studio недоступен",
+                       re.compile(r"LM Studio недоступен|LM Studio (?:is )?unavailable", re.I)),
+        ),
+    ),
+    "englishbot": AppConfig(
+        app_id="englishbot",
+        own_markers=("englishbot",),
+        repo="IavnFGV/EnglishBot-with-agents",
+    ),
+}
+
+
+def get(app_id: str) -> AppConfig:
+    """Unknown apps still work: no own-code markers, generic rules only."""
+    return REGISTRY.get(app_id) or AppConfig(app_id=app_id)

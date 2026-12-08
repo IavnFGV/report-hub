@@ -79,8 +79,8 @@ UTF-8, one JSON object per line. Each line is one operation outcome.
 | `status` | yes | `failed` or `succeeded` (cancelled operations are not events) |
 | `operation` | no | short kind of operation (`speech`, `postprocess`, `http`, ...) |
 | `build` | no | build of the app **that ran the operation** (may differ from the envelope's build for old jobs); `null` if unknown |
-| `error.type` | failed: type or message | exception class name (`FileNotFoundError`), or a stable error code |
-| `error.message` | failed: type or message | exception message |
+| `error.type` | failed: at least one of type / message / traceback | exception class name (`FileNotFoundError`), or a stable error code |
+| `error.message` | failed: see above | exception message |
 | `error.traceback` | no | full Python traceback text as printed (`traceback.format_exception`), the one that failed the operation, up to 64 KB |
 | `user_message` | no | error text as shown to the user |
 | `attributes` | no | up to 20 small scalar values (engine, device, mode) |

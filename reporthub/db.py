@@ -152,6 +152,11 @@ MIGRATIONS: list[str] = [
         updated_utc TEXT NOT NULL
     );
     """,
+    """
+    -- Which code produced the report: {"repo", "ref", "commit"} (envelope or registry).
+    ALTER TABLE reports ADD COLUMN source_json TEXT;
+    ALTER TABLE reports ADD COLUMN parse_warnings_json TEXT;
+    """,
 ]
 
 

@@ -57,6 +57,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorization: str | None = Header(default=None),
         manifest: str | None = Form(default=None),
         attachment: UploadFile | None = File(default=None),
+        events: str | None = Form(default=None),
     ):
         token = _bearer(authorization)
         conn = db.connect(settings.db_path)
@@ -67,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(401, "invalid token")
             if attachment is not None:
                 tmp_path = _spool(attachment, settings)
-            result = intake.accept(settings, conn, app_id, manifest, tmp_path)
+            result = intake.accept(settings, conn, app_id, manifest, tmp_path, events)
         except intake.IntakeError as exc:
             raise HTTPException(exc.status, exc.message) from None
         finally:

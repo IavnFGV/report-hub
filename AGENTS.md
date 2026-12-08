@@ -23,6 +23,11 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   no absolute paths, no symlinks, ratio check, re-check of real sizes)
 - `reporthub/intake.py` — accept a report: validate, dedupe by attachment
   hash per app, store, enqueue a `parse` job. No HTTP here
+- `docs/report-format.md` — the bundle contract (`report-hub/envelope.json` +
+  `events.jsonl`) every app follows; `reporthub/bundle.py` — its models, the
+  generic adapter, `make_zip`, `validate_zip`
+- `reporthub/apps.py` — app registry: own-code markers, repo, tag template,
+  app-specific rules. Onboarding an app = an entry here
 - `reporthub/anonymize.py` — scrub user names (learned from profile paths),
   emails, keys/tokens; everything stored in findings is scrubbed
 - `reporthub/tracebacks.py` — best-effort traceback extraction from logs,
@@ -31,8 +36,9 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   paths, depth), `rule|<id>`, `msg|<normalized text>`; label `rh:<12 hex>`
 - `reporthub/rules.py` — classes `code_bug`, `bad_input`, `external_service`,
   `noise`, `unknown`; first matching rule wins and becomes the group key
-- `reporthub/analysis.py` — occurrences → problems; `reporthub/adapters/` —
-  per-app archive readers (`video_descriptor.py`: failed jobs + log tracebacks)
+- `reporthub/analysis.py` — occurrences → problems; `report-hub/` folder wins,
+  else a legacy adapter from `reporthub/adapters/` (`video_descriptor.py`:
+  archives up to build 17)
 - `reporthub/parsing.py` — extract, analyze, store groups/findings (idempotent);
   unique `occurrences` per (group, key); group lifecycle (`new`/`known`,
   `mark_fixed`, regression check), `group_events` for notifications
