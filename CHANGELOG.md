@@ -1,6 +1,10 @@
 # Changelog
 
-## 2026-12-08 — этап 6 (подготовка): деплой и бэкапы
+## 2026-12-08 — этап 6: деплой и бэкапы
+
+- Первый деплой из `main` прошёл: `https://report-hub-178-104-84-123.nip.io/health` → ok,
+  4 контейнера, сертификат Let's Encrypt, задача бэкапа в cron. Отдельный SSH-ключ
+  `github-actions-report-hub` (секреты `VPS_*` в репозитории).
 
 - Job `deploy` в CI: push в `main` → тесты и образы → SSH на VPS → `git merge --ff-only`,
   `.env` из `deploy/secrets.env`, папки данных (uid 1000), `docker compose build --pull`,
