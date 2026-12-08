@@ -23,9 +23,21 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   no absolute paths, no symlinks, ratio check, re-check of real sizes)
 - `reporthub/intake.py` — accept a report: validate, dedupe by attachment
   hash per app, store, enqueue a `parse` job. No HTTP here
+- `reporthub/anonymize.py` — scrub user names (learned from profile paths),
+  emails, keys/tokens; everything stored in findings is scrubbed
+- `reporthub/tracebacks.py` — best-effort traceback extraction from logs,
+  frame → stable module name (own code via adapter markers), recursion collapse
+- `reporthub/fingerprint.py` — group keys: `tb|type|own frames` (no line numbers,
+  paths, depth), `rule|<id>`, `msg|<normalized text>`; label `rh:<12 hex>`
+- `reporthub/rules.py` — classes `code_bug`, `bad_input`, `external_service`,
+  `noise`, `unknown`; first matching rule wins and becomes the group key
+- `reporthub/analysis.py` — occurrences → problems; `reporthub/adapters/` —
+  per-app archive readers (`video_descriptor.py`: failed jobs + log tracebacks)
+- `reporthub/parsing.py` — extract, analyze, store groups/findings (idempotent)
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
-- `reporthub/__main__.py` — admin CLI: `serve`, `migrate`, `token create|list|revoke`
+- `reporthub/__main__.py` — admin CLI: `serve`, `migrate`, `token create|list|revoke`,
+  `analyze <zip>` (no DB), `parse <report_id>`
 
 Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 `/srv/services/report-hub` on the server): `report-hub.sqlite3`,
@@ -53,6 +65,11 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 - After each completed task: update `CHANGELOG.md` and the state line in `PLAN.md`.
 
 ## Traps
+- Changing normalization or signature rules changes fingerprints and splits
+  existing groups (and their GitHub labels): bump `fingerprint.VERSION`
+  deliberately and plan a migration of groups.
+- Byte-replacing inside a zip does nothing (it is compressed): build test
+  archives from members (`tests/vd_fixture.py`).
 - `sqlite3.executescript()` commits implicitly; migrations run statement by
   statement inside `BEGIN IMMEDIATE` (no `;` inside string literals).
 - Local Docker is Docker Desktop (Windows `docker.exe` from WSL); start it

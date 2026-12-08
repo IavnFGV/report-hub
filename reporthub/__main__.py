@@ -5,14 +5,19 @@
   token create <app> [--label]  print a new upload token (shown once)
   token list
   token revoke <id>
+  analyze <zip> [--app ID] [--json]  parse an archive locally, no database
+  parse <report_id>             (re)parse a stored report into groups
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import uuid
+from pathlib import Path
 
-from . import db, tokens
+from . import db, parsing, tokens
 from .config import load_settings
 
 
@@ -28,7 +33,23 @@ def main(argv: list[str] | None = None) -> int:
     token.add_parser("list")
     revoke = token.add_parser("revoke")
     revoke.add_argument("id", type=int)
+    analyze = sub.add_parser("analyze")
+    analyze.add_argument("zip", type=Path)
+    analyze.add_argument("--app", default="video-descriptor")
+    analyze.add_argument("--json", action="store_true")
+    parse = sub.add_parser("parse")
+    parse.add_argument("report_id")
     args = parser.parse_args(argv)
+
+    if args.command == "analyze":
+        settings = load_settings()
+        settings.tmp_dir.mkdir(parents=True, exist_ok=True)
+        problems = parsing.extract_and_analyze(settings, args.app, args.zip, uuid.uuid4().hex)
+        if args.json:
+            print(json.dumps([p.to_dict() for p in problems], ensure_ascii=False, indent=2))
+        else:
+            print_problems(problems)
+        return 0
 
     if args.command == "serve":
         from .api import main as serve
@@ -43,7 +64,9 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = db.connect(settings.db_path)
     try:
-        if args.action == "create":
+        if args.command == "parse":
+            print_problems(parsing.process_report(settings, conn, args.report_id))
+        elif args.action == "create":
             print(tokens.create_token(conn, args.app, args.label))
         elif args.action == "list":
             for row in tokens.list_tokens(conn):
@@ -56,6 +79,12 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
     return 0
+
+
+def print_problems(problems) -> None:
+    for p in problems:
+        jobs = ",".join(j[:8] for j in p.jobs) or ",".join(p.sources)
+        print(f"{p.label}\t{p.klass}\t{p.count}\t{p.title}\t[{jobs}]")
 
 
 if __name__ == "__main__":

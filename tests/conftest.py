@@ -4,6 +4,7 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from typing import Mapping
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +14,7 @@ from reporthub.api import create_app
 from reporthub.config import Settings
 
 
-def make_zip(members: dict[str, bytes | str]) -> bytes:
+def make_zip(members: Mapping[str, bytes | str]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in members.items():

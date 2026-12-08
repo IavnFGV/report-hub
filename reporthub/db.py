@@ -56,6 +56,42 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX jobs_pending ON jobs(status, run_after_utc);
     """,
+    """
+    ALTER TABLE reports ADD COLUMN parse_error TEXT;
+
+    -- One row per (app, fingerprint): the unit of triage and of a GitHub issue.
+    CREATE TABLE problem_groups (
+        id INTEGER PRIMARY KEY,
+        app_id TEXT NOT NULL REFERENCES apps(id),
+        fingerprint TEXT NOT NULL,
+        class TEXT NOT NULL,
+        rule TEXT,
+        title TEXT NOT NULL,
+        exc_type TEXT,
+        signature_json TEXT NOT NULL,
+        occurrence_count INTEGER NOT NULL DEFAULT 0,
+        report_count INTEGER NOT NULL DEFAULT 0,
+        first_seen_utc TEXT,
+        last_seen_utc TEXT,
+        status TEXT NOT NULL DEFAULT 'new',
+        created_utc TEXT NOT NULL,
+        updated_utc TEXT NOT NULL,
+        UNIQUE (app_id, fingerprint)
+    );
+
+    -- What one report contributed to one group (anonymized sample only).
+    CREATE TABLE findings (
+        id INTEGER PRIMARY KEY,
+        report_id TEXT NOT NULL REFERENCES reports(id),
+        group_id INTEGER NOT NULL REFERENCES problem_groups(id),
+        occurrences INTEGER NOT NULL,
+        sample_json TEXT NOT NULL,
+        first_seen_utc TEXT,
+        last_seen_utc TEXT,
+        UNIQUE (report_id, group_id)
+    );
+    CREATE INDEX findings_group ON findings(group_id);
+    """,
 ]
 
 
