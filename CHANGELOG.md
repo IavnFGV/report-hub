@@ -11,6 +11,13 @@
 - Миграция 6: `reports.contact_status`, `reports.tg_message_id` (сообщение
   отправляется один раз).
 
+## 2026-12-09 — issue в репозитории приложений
+
+- Из `deploy/secrets.env` убран `REPORT_HUB_ISSUE_REPO=IavnFGV/report-hub-sandbox`:
+  issue теперь создаются в репозитории приложения из `reporthub/apps.py`
+  (`IavnFGV/video-descriptor`, `IavnFGV/EnglishBot-with-agents`). Права `GITHUB_TOKEN`
+  на эти репозитории автор проверил. Для тестовых прогонов переменную можно вернуть.
+
 ## 2026-12-09 — обновления зависимостей
 
 - Первые PR от Dependabot: `@openai/codex` 0.172 → 0.174 (#3) и `node:26-slim` для
