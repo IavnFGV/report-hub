@@ -78,7 +78,12 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 - Local stack: `docker network create edge` (once), then
   `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`
   → `http://127.0.0.1:8080`, data in `./.data`
-- Token: `docker compose ... exec api python -m reporthub token create <app>`
+- Token (local stack): `docker compose ... exec api python -m reporthub token create <app>`
+- Token (server, `ssh vps1`): `docker exec report-hub-api-1 python -m reporthub token create <app> --label <label>`.
+  The compose stack is `/opt/dockge/stacks/report-hub`; `/srv/services/report-hub`
+  holds only data, so `docker compose` there fails with "no configuration file".
+  The command prints only the token: pipe it straight into its consumer
+  (e.g. `gh secret set`) and check it is non-empty first.
 - Upload: `REPORT_HUB_TOKEN=... python -m reporthub.upload --url <base>/v1/reports --file report.zip [--manifest m.json]`
 
 ## Rules
