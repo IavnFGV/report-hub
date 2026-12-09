@@ -16,6 +16,7 @@
   notify <label|id> [--kind new|regression]   send the Telegram message now
   issue <label|id>                   create (or link) the GitHub issue now
   sync-issues                        poll GitHub for closed issues
+  contact list [--all] | show <report id prefix>   messages without detected problems
 """
 
 from __future__ import annotations
@@ -73,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("group")
     note.add_argument("--kind", default="new", choices=["new", "regression"])
     sub.add_parser("issue").add_argument("group")
+
+    contact = sub.add_parser("contact").add_subparsers(dest="action", required=True)
+    contact.add_parser("list").add_argument("--all", action="store_true",
+                                            help="include closed messages")
+    contact.add_parser("show").add_argument("report")
     return parser
 
 
@@ -190,6 +196,28 @@ def dispatch(args, settings, conn: sqlite3.Connection) -> int:
         from . import actions
 
         print(json.dumps(actions.sync_issues(conn), ensure_ascii=False))
+    elif args.command == "contact":
+        return contact_command(args, conn)
+    return 0
+
+
+def contact_command(args, conn: sqlite3.Connection) -> int:
+    """Reports sent to Telegram as messages (no problems found in their logs)."""
+    if args.action == "list":
+        where = "" if args.all else " AND (contact_status IS NULL OR contact_status != 'closed')"
+        for r in conn.execute("SELECT * FROM reports WHERE tg_message_id IS NOT NULL"
+                              f"{where} ORDER BY received_utc"):
+            text = (json.loads(r["envelope_json"]).get("description") or "").strip().replace("\n", " ")
+            print(f"{r['id'][:8]}\t{r['received_utc'][:16]}\t{r['contact_status'] or 'new'}\t"
+                  f"{r['app_version']}\t{text[:80]}")
+        return 0
+    rows = conn.execute("SELECT * FROM reports WHERE id LIKE ?", (args.report + "%",)).fetchall()
+    if len(rows) != 1:
+        raise SystemExit(f"report not found or ambiguous: {args.report}")
+    r = rows[0]
+    print(f"{r['id']} · {r['app_id']} {r['app_version']} · {r['received_utc']} · "
+          f"{r['contact_status'] or 'new'}\n")
+    print(json.loads(r["envelope_json"]).get("description") or "")
     return 0
 
 

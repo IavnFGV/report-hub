@@ -107,3 +107,50 @@ def send_text(text: str) -> bool:
         return False
     telegram.send(text)
     return True
+
+
+# --- messages without detected problems ---------------------------------------
+
+CONTACT_STATUS_RU = {"problem": "🐞 Отмечено как проблема", "idea": "💡 Отмечено как идея",
+                     "closed": "✖️ Закрыто"}
+CONTACT_TEXT_MAX = 3000
+
+
+def render_report(conn: sqlite3.Connection, report_id: str) -> tuple[str, list[list[tuple[str, str]]]]:
+    """A report with a description and no detected problems: the description
+    goes only to the author's private chat (never to LLMs or public issues)."""
+    r = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+    description = (json.loads(r["envelope_json"]).get("description") or "").strip()
+    version = r["app_version"] + (f" (build {r['app_build']})" if r["app_build"] is not None else "")
+    if len(description) > CONTACT_TEXT_MAX:
+        description = description[:CONTACT_TEXT_MAX] + f"…\n[полностью: reporthub contact show {report_id[:8]}]"
+    lines = [f"✉️ Сообщение · {r['app_id']} {version}", "", description, "",
+             f"Ошибок в журналах не найдено · отчёт {report_id[:8]}"]
+    buttons = [[("Проблема", f"rr:problem:{report_id}"), ("Идея", f"rr:idea:{report_id}")],
+               [("Закрыть", f"rr:closed:{report_id}")]]
+    return "\n".join(lines), buttons
+
+
+def send_report(conn: sqlite3.Connection, report_id: str) -> bool:
+    """Send once (or skip when Telegram is not configured). Returns whether sent."""
+    if not telegram.configured():
+        return False
+    r = conn.execute("SELECT tg_message_id, contact_status FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if r is None or r["tg_message_id"] is not None or r["contact_status"] is not None:
+        return False
+    text, buttons = render_report(conn, report_id)
+    message_id = telegram.send(text, buttons)
+    with transaction(conn):
+        conn.execute("UPDATE reports SET tg_message_id = ? WHERE id = ?", (message_id, report_id))
+    return True
+
+
+def set_contact_status(conn: sqlite3.Connection, report_id: str, status: str) -> str:
+    if status not in CONTACT_STATUS_RU:
+        raise ValueError(f"unknown status {status}")
+    with transaction(conn):
+        changed = conn.execute("UPDATE reports SET contact_status = ? WHERE id = ?",
+                               (status, report_id)).rowcount
+    if not changed:
+        raise KeyError(report_id)
+    return CONTACT_STATUS_RU[status]

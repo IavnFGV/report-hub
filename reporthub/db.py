@@ -162,6 +162,12 @@ MIGRATIONS: list[str] = [
     ALTER TABLE problem_groups ADD COLUMN issue_url TEXT;
     ALTER TABLE problem_groups ADD COLUMN tg_message_id INTEGER;
     """,
+    """
+    -- Messages without detected problems (questions, ideas): the author sorts
+    -- them in Telegram. contact_status: NULL (not sorted), problem, idea, closed.
+    ALTER TABLE reports ADD COLUMN contact_status TEXT;
+    ALTER TABLE reports ADD COLUMN tg_message_id INTEGER;
+    """,
 ]
 
 

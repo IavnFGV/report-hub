@@ -12,7 +12,7 @@ import signal
 import sqlite3
 import time
 
-from . import actions, db, github, telegram
+from . import actions, db, github, notify, telegram
 from .config import load_settings
 
 log = logging.getLogger("reporthub.bot")
@@ -66,6 +66,9 @@ def handle(conn: sqlite3.Connection, update: dict) -> None:
             telegram.answer_callback(callback["id"], "Нет доступа")
             return
         parts = str(callback.get("data", "")).split(":")
+        if len(parts) == 3 and parts[0] == "rr":
+            _contact(conn, callback, message, parts[1], parts[2])
+            return
         if len(parts) != 3 or parts[0] != "rh" or not parts[2].isdigit():
             telegram.answer_callback(callback["id"])
             return
@@ -84,6 +87,19 @@ def handle(conn: sqlite3.Connection, update: dict) -> None:
     if message and _allowed(message.get("from"), message.get("chat")):
         if (message.get("text") or "").startswith("/start"):
             telegram.send("Report Hub на связи. Сюда приходят новые проблемы с кнопками.")
+
+
+def _contact(conn: sqlite3.Connection, callback: dict, message: dict, status: str, report_id: str) -> None:
+    """Buttons of a message without problems: sort it as a problem, an idea or close it."""
+    try:
+        outcome = notify.set_contact_status(conn, report_id, status)
+    except (KeyError, ValueError) as exc:
+        log.warning("contact %s on report %s failed: %s", status, report_id, exc)
+        telegram.answer_callback(callback["id"], "Не получилось: сообщение не найдено")
+        return
+    telegram.answer_callback(callback["id"], outcome)
+    text = (message.get("text") or "").split("\n\n— ")[0]
+    telegram.edit(message["message_id"], f"{text}\n\n— {outcome}")
 
 
 def _get_offset(conn: sqlite3.Connection) -> int | None:

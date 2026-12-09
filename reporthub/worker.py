@@ -30,6 +30,27 @@ Handler = Callable[[Settings, sqlite3.Connection, sqlite3.Row], None]
 def _parse(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     problems = parsing.process_report(settings, conn, job["report_id"])
     log.info("parsed report=%s groups=%d", job["report_id"], len(problems))
+    if not problems and _has_description(conn, job["report_id"]):
+        # Nothing in the logs: a question or an idea - the author sorts it.
+        now = db.utc_now()
+        with db.transaction(conn):
+            conn.execute(
+                "INSERT INTO jobs(kind, report_id, run_after_utc, created_utc, updated_utc)"
+                " VALUES ('notify_report', ?, ?, ?, ?)",
+                (job["report_id"], now, now, now),
+            )
+
+
+def _has_description(conn: sqlite3.Connection, report_id: str) -> bool:
+    row = conn.execute("SELECT envelope_json, status FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if row is None or row["status"] != "parsed":
+        return False
+    return bool((json.loads(row["envelope_json"]).get("description") or "").strip())
+
+
+def _notify_report(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
+    sent = notify.send_report(conn, job["report_id"])
+    log.info("notify report=%s sent=%s", job["report_id"], sent)
 
 
 def _triage(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
@@ -58,7 +79,8 @@ def _backup(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> N
 
 
 HANDLERS: dict[str, Handler] = {
-    "parse": _parse, "triage": _triage, "notify": _notify, "github_sync": _github_sync,
+    "parse": _parse, "triage": _triage, "notify": _notify, "notify_report": _notify_report,
+    "github_sync": _github_sync,
     "backup": _backup,
 }
 SYNC_INTERVAL_SECONDS = 1800

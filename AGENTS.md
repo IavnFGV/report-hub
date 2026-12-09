@@ -58,8 +58,12 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   `sync_issues` (closed completed → fixed, not_planned → ignored),
   `link_issue` (to the issue triage found similar; closed → reopened)
 - `reporthub/notify.py` — Telegram text + buttons (`rh:<action>:<group>`),
-  plain text only; `reporthub/bot.py` — long polling, allowed users/chat only
-- `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`, `github_sync` every 30 min); unknown kinds
+  plain text only; reports with a description and no detected problems
+  (questions, ideas) become a message with `rr:<problem|idea|closed>:<report>`
+  buttons that only set `reports.contact_status` (no issue);
+  `reporthub/bot.py` — long polling, allowed users/chat only
+- `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`,
+  `notify_report`, `github_sync` every 30 min); unknown kinds
   stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
@@ -94,7 +98,9 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   deploy renders `.env` via `deploy/render-env.sh`. Never print plain values.
   The repo is public: if the master key leaks, rotate the tokens themselves.
 - Report contents are untrusted input (archives, manifests, and later the LLM).
-- The user's description never leaves the hub (not in issues, not to LLMs).
+- The user's description never goes to LLMs or GitHub issues. The only place it
+  leaves the hub is the author's private Telegram chat (`TELEGRAM_CHAT_ID`), for
+  reports without detected problems; `contact list|show` reads it on the server.
 - VPS contract (infra-vps): compose without `container_name`, `expose` not
   `ports`, external network `edge`, alias `report-hub-app`; `SECURITY_REFRESH`
   build arg before the `apt-get upgrade` layer; nginx body limit 20m.
