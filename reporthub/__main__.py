@@ -16,7 +16,8 @@
   notify <label|id> [--kind new|regression]   send the Telegram message now
   issue <label|id>                   create (or link) the GitHub issue now
   sync-issues                        poll GitHub for closed issues
-  contact list [--all] | show <report id prefix>   messages without detected problems
+  contact list [--all] | show <id prefix> | notify <id prefix>   the users' own words
+                                                (notify: review and send to Telegram if not sent yet)
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     contact.add_parser("list").add_argument("--all", action="store_true",
                                             help="include closed messages")
     contact.add_parser("show").add_argument("report")
+    contact.add_parser("notify").add_argument("report")
     return parser
 
 
@@ -202,7 +204,7 @@ def dispatch(args, settings, conn: sqlite3.Connection) -> int:
 
 
 def contact_command(args, conn: sqlite3.Connection) -> int:
-    """Reports sent to Telegram as messages (no problems found in their logs)."""
+    """Reports with the user's own words (sent to Telegram for review)."""
     if args.action == "list":
         where = "" if args.all else " AND (contact_status IS NULL OR contact_status != 'closed')"
         for r in conn.execute("SELECT * FROM reports WHERE tg_message_id IS NOT NULL"
@@ -215,6 +217,15 @@ def contact_command(args, conn: sqlite3.Connection) -> int:
     if len(rows) != 1:
         raise SystemExit(f"report not found or ambiguous: {args.report}")
     r = rows[0]
+    if args.action == "notify":
+        if r["status"] != "parsed" or not (json.loads(r["envelope_json"]).get("description") or "").strip():
+            raise SystemExit("report is not parsed or has no description")
+        now = db.utc_now()
+        with db.transaction(conn):
+            conn.execute("INSERT INTO jobs(kind, report_id, run_after_utc, created_utc, updated_utc)"
+                         " VALUES ('notify_report', ?, ?, ?, ?)", (r["id"], now, now, now))
+        print(f"queued notify_report for {r['id']}")
+        return 0
     print(f"{r['id']} · {r['app_id']} {r['app_version']} · {r['received_utc']} · "
           f"{r['contact_status'] or 'new'}\n")
     print(json.loads(r["envelope_json"]).get("description") or "")

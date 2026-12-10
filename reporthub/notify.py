@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from . import fingerprint, models, telegram, triage
+from . import fingerprint, models, review, telegram, triage
 from .db import transaction, utc_now
 
 SEVERITY_RU = triage.SEVERITY_RU
@@ -109,40 +109,97 @@ def send_text(text: str) -> bool:
     return True
 
 
-# --- messages without detected problems ---------------------------------------
+# --- the user's own words (a report with a description) ------------------------
 
 CONTACT_STATUS_RU = {"problem": "🐞 Отмечено как проблема", "idea": "💡 Отмечено как идея",
                      "closed": "✖️ Закрыто"}
-CONTACT_TEXT_MAX = 3000
+CONTACT_TEXT_MAX = 1500
+DRAFT_BODY_MAX = 1200
+REPLY_HINT = "✏️ Поправить черновик: ответьте на это сообщение — первая строка заголовок, дальше описание."
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
 
 
 def render_report(conn: sqlite3.Connection, report_id: str) -> tuple[str, list[list[tuple[str, str]]]]:
-    """A report with a description and no detected problems: the description
-    goes only to the author's private chat (never to LLMs or public issues)."""
+    """The description goes only to the author's private chat, with the LLM
+    review and the ticket draft the author may edit before creating an issue."""
     r = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
     description = (json.loads(r["envelope_json"]).get("description") or "").strip()
     version = r["app_version"] + (f" (build {r['app_build']})" if r["app_build"] is not None else "")
     if len(description) > CONTACT_TEXT_MAX:
         description = description[:CONTACT_TEXT_MAX] + f"…\n[полностью: reporthub contact show {report_id[:8]}]"
-    lines = [f"✉️ Сообщение · {r['app_id']} {version}", "", description, "",
-             f"Ошибок в журналах не найдено · отчёт {report_id[:8]}"]
-    buttons = [[("Проблема", f"rr:problem:{report_id}"), ("Идея", f"rr:idea:{report_id}")],
-               [("Закрыть", f"rr:closed:{report_id}")]]
+    row = review.latest_review(conn, report_id)
+    result = json.loads(row["result_json"]) if row else {}
+    llm = bool(row and row["source"] == "llm")
+    lines = [f"✉️ Обращение · {r['app_id']} {version}", "", description, ""]
+    if llm:
+        kind = review.KIND_RU.get(result.get("kind"), "")
+        head = f"{kind} (уверенность {round(100 * result.get('confidence', 0))}%)"
+        if result.get("tone"):
+            head += f" · тон: {result['tone']}"
+        lines.append(head)
+        if result.get("suggestion"):
+            lines.append(f"Суть: {result['suggestion']}")
+        if result.get("thoughts"):
+            lines += ["", "Мысли:"] + [f"• {t[:300]}" for t in result["thoughts"]]
+        if result.get("similar_issue"):
+            reason = result.get("similar_issue_reason") or ""
+            lines += ["", f"🔁 Похоже на issue #{result['similar_issue']}{': ' + reason if reason else ''}"]
+        lines.append("")
+    problems = conn.execute(
+        "SELECT g.fingerprint FROM findings f JOIN problem_groups g ON g.id = f.group_id WHERE f.report_id = ?",
+        (report_id,)).fetchall()
+    if problems:
+        labels = ", ".join(fingerprint.label(p["fingerprint"]) for p in problems[:5])
+        n = len(problems)
+        lines.append(f"В журналах: {n} {_plural(n, 'проблема', 'проблемы', 'проблем')} ({labels})")
+    else:
+        lines.append("Ошибок в журналах не найдено")
+
+    if r["issue_number"]:
+        lines += ["", f"Тикет #{r['issue_number']}: {r['issue_url'] or ''}".strip()]
+        buttons: list[list[tuple[str, str]]] = []
+    else:
+        d = review.draft(conn, report_id)
+        body = d["body"] if len(d["body"]) <= DRAFT_BODY_MAX else d["body"][:DRAFT_BODY_MAX] + "…"
+        mark = " (правка автора)" if d.get("edited") else ""
+        lines += ["", f"📝 Черновик тикета{mark}:", d["title"], body, "", REPLY_HINT]
+        enhancement = ("💡 Тикет: доработка", f"rr:enh:{report_id}")
+        bug = ("🐞 Тикет: ошибка", f"rr:bug:{report_id}")
+        first = [bug, enhancement] if result.get("kind") == "problem" else [enhancement, bug]
+        buttons = [first, [("Закрыть", f"rr:closed:{report_id}")]]
+    by = "без LLM" if not llm else _analysis_by(row)
+    lines += ["", f"Разбор: {by} · отчёт {report_id[:8]}"]
     return "\n".join(lines), buttons
 
 
 def send_report(conn: sqlite3.Connection, report_id: str) -> bool:
-    """Send once (or skip when Telegram is not configured). Returns whether sent."""
+    """Review (once) and send once (or skip when Telegram is not configured)."""
     if not telegram.configured():
         return False
     r = conn.execute("SELECT tg_message_id, contact_status FROM reports WHERE id = ?", (report_id,)).fetchone()
     if r is None or r["tg_message_id"] is not None or r["contact_status"] is not None:
         return False
+    if review.latest_review(conn, report_id) is None:
+        review.run_review(conn, report_id)
     text, buttons = render_report(conn, report_id)
     message_id = telegram.send(text, buttons)
     with transaction(conn):
         conn.execute("UPDATE reports SET tg_message_id = ? WHERE id = ?", (message_id, report_id))
     return True
+
+
+def refresh_report(conn: sqlite3.Connection, report_id: str, outcome: str | None = None) -> None:
+    """Re-render the report message in place (after a draft edit or an issue)."""
+    r = conn.execute("SELECT tg_message_id FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if r is None or r["tg_message_id"] is None or not telegram.configured():
+        return
+    text, buttons = render_report(conn, report_id)
+    telegram.edit(r["tg_message_id"], f"{text}\n\n— {outcome}" if outcome else text, buttons)
 
 
 def set_contact_status(conn: sqlite3.Connection, report_id: str, status: str) -> str:

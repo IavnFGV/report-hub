@@ -8,7 +8,7 @@ import json
 import os
 import sqlite3
 
-from . import apps, fingerprint, github, parsing, triage
+from . import apps, fingerprint, github, parsing, review, triage
 from .db import transaction, utc_now
 
 
@@ -187,3 +187,47 @@ def sync_issues(conn: sqlite3.Connection) -> list[dict]:
             outcome = apply_closed(conn, g["id"], issue)
             changes.append({"group_id": g["id"], "number": g["issue_number"], "outcome": outcome})
     return changes
+
+
+# --- tickets from the user's own words ------------------------------------------
+
+REPORT_ISSUE_LABELS = {"enhancement": "idea", "bug": "problem"}  # label -> contact_status
+
+
+def create_report_issue(conn: sqlite3.Connection, report_id: str, label: str) -> dict:
+    """A public issue from the report's ticket draft (the author's button).
+    The user's description itself never goes there: only the draft, which
+    the author has seen in Telegram and may have replaced."""
+    if label not in REPORT_ISSUE_LABELS:
+        raise ActionError(f"unknown ticket kind {label}")
+    r = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+    if r is None:
+        raise ActionError("report not found")
+    if r["issue_number"]:
+        return {"number": r["issue_number"], "url": r["issue_url"], "existing": True}
+    repo = issue_repo(r["app_id"])
+    if not repo:
+        raise ActionError(f"no GitHub repo for app {r['app_id']}")
+    with transaction(conn):
+        claimed = conn.execute(
+            "UPDATE reports SET contact_status = 'issue_creating' WHERE id = ? AND issue_number IS NULL"
+            " AND (contact_status IS NULL OR contact_status != 'issue_creating')", (report_id,),
+        ).rowcount == 1
+    if not claimed:
+        raise ActionError("issue is already being created")
+    try:
+        d = review.draft(conn, report_id)
+        version = r["app_version"] + (f" (build {r['app_build']})" if r["app_build"] is not None else "")
+        body = (triage.sanitize_markdown(d["body"])
+                + f"\n\n<sub>Report Hub · обращение из {r['app_id']} {version} · `{report_id[:8]}`</sub>")
+        issue = github.create_issue(repo, d["title"].replace("@", "@​"), body, ["report-hub", label])
+    except BaseException:
+        with transaction(conn):
+            conn.execute("UPDATE reports SET contact_status = ? WHERE id = ?", (r["contact_status"], report_id))
+        raise
+    with transaction(conn):
+        conn.execute(
+            "UPDATE reports SET issue_repo = ?, issue_number = ?, issue_url = ?, contact_status = ? WHERE id = ?",
+            (repo, issue["number"], issue.get("html_url"), REPORT_ISSUE_LABELS[label], report_id),
+        )
+    return {"number": issue["number"], "url": issue.get("html_url"), "existing": False}

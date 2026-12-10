@@ -7,7 +7,8 @@ from reporthub.__main__ import main as cli
 
 from conftest import manifest
 from test_api import post
-from test_stage4 import ALLOWED, apis, triaged_group  # noqa: F401 - pytest fixture
+from vd_fixture import vd_archive
+from test_stage4 import ALLOWED, apis  # noqa: F401 - pytest fixture
 
 
 def send_message(client, token, settings, conn, text="Хочу экспорт в SRT по главам"):
@@ -29,8 +30,9 @@ def test_message_without_problems_goes_to_telegram_with_buttons(client, token, c
     sent = apis.sent[0]
     assert "Хочу экспорт в SRT по главам" in sent["text"]
     assert "Ошибок в журналах не найдено" in sent["text"] and "0.9.5 (build 17)" in sent["text"]
+    assert "Разбор: без LLM" in sent["text"] and "Черновик тикета" in sent["text"]  # no key: fallback
     buttons = [b["callback_data"] for row in sent["reply_markup"]["inline_keyboard"] for b in row]
-    assert buttons == [f"rr:problem:{report_id}", f"rr:idea:{report_id}", f"rr:closed:{report_id}"]
+    assert buttons == [f"rr:enh:{report_id}", f"rr:bug:{report_id}", f"rr:closed:{report_id}"]
     assert all(len(b.encode()) <= 64 for b in buttons)  # Telegram callback_data limit
     assert apis.issues == {}  # the description never goes to a public issue
     # Re-running the queue (or re-parsing) does not send it again.
@@ -58,12 +60,19 @@ def test_sorting_buttons_reject_strangers_and_unknown(client, token, conn, setti
     assert conn.execute("SELECT contact_status FROM reports WHERE id = ?", (report_id,)).fetchone()[0] is None
 
 
-def test_empty_description_or_problems_do_not_send_a_message(client, token, conn, settings, apis):
+def test_empty_description_does_not_send_a_message(client, token, conn, settings, apis):
     post(client, token, manifest_text=manifest(description="  "))
     worker.run_until_idle(settings, conn)
     assert apis.sent == []
-    triaged_group(client, token, settings, conn)  # archive with failures: the problem flow
-    assert apis.sent and all(not m["text"].startswith("✉️") for m in apis.sent)
+
+
+def test_description_goes_out_even_when_logs_have_problems(client, token, conn, settings, apis):
+    post(client, token, attachment=vd_archive())  # failures in the logs + a description
+    worker.run_until_idle(settings, conn)
+    messages = [m for m in apis.sent if m["text"].startswith("✉️")]
+    assert len(messages) == 1 and "private user text" in messages[0]["text"]
+    assert "В журналах:" in messages[0]["text"] and "rh:" in messages[0]["text"]
+    assert any(m["text"].startswith("🐞") for m in apis.sent)  # the problem flow is unchanged
 
 
 def test_long_description_is_cut_for_telegram(client, token, conn, settings, apis):

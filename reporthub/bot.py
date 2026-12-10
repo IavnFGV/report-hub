@@ -12,7 +12,7 @@ import signal
 import sqlite3
 import time
 
-from . import actions, db, github, notify, telegram
+from . import actions, db, github, notify, review, telegram
 from .config import load_settings
 
 log = logging.getLogger("reporthub.bot")
@@ -85,21 +85,57 @@ def handle(conn: sqlite3.Connection, update: dict) -> None:
         return
     message = update.get("message")
     if message and _allowed(message.get("from"), message.get("chat")):
-        if (message.get("text") or "").startswith("/start"):
+        reply_to = (message.get("reply_to_message") or {}).get("message_id")
+        if reply_to is not None and message.get("text"):
+            _edit_draft(conn, reply_to, message["text"])
+        elif (message.get("text") or "").startswith("/start"):
             telegram.send("Report Hub на связи. Сюда приходят новые проблемы с кнопками.")
 
 
+TICKET_LABELS = {"enh": "enhancement", "bug": "bug"}
+
+
 def _contact(conn: sqlite3.Connection, callback: dict, message: dict, status: str, report_id: str) -> None:
-    """Buttons of a message without problems: sort it as a problem, an idea or close it."""
+    """Buttons of a report message: a ticket (enhancement / bug) from the draft, or close it.
+    problem / idea only set the status (buttons of messages sent before tickets existed)."""
     try:
-        outcome = notify.set_contact_status(conn, report_id, status)
+        if status in TICKET_LABELS:
+            res = actions.create_report_issue(conn, report_id, TICKET_LABELS[status])
+            word = "уже был" if res.get("existing") else "создан"
+            outcome = f"✅ Тикет #{res['number']} {word}: {res.get('url') or ''}".strip()
+        else:
+            outcome = notify.set_contact_status(conn, report_id, status)
     except (KeyError, ValueError) as exc:
         log.warning("contact %s on report %s failed: %s", status, report_id, exc)
         telegram.answer_callback(callback["id"], "Не получилось: сообщение не найдено")
         return
-    telegram.answer_callback(callback["id"], outcome)
+    except (actions.ActionError, github.GitHubError) as exc:
+        log.warning("ticket %s on report %s failed: %s", status, report_id, exc)
+        telegram.answer_callback(callback["id"], f"Не получилось: {exc}"[:190])
+        return
+    telegram.answer_callback(callback["id"], outcome[:190])
+    if status in TICKET_LABELS:
+        notify.refresh_report(conn, report_id, outcome)
+        return
     text = (message.get("text") or "").split("\n\n— ")[0]
     telegram.edit(message["message_id"], f"{text}\n\n— {outcome}")
+
+
+def _edit_draft(conn: sqlite3.Connection, message_id: int, text: str) -> None:
+    """A reply to a report message replaces its ticket draft."""
+    r = conn.execute("SELECT id, issue_number FROM reports WHERE tg_message_id = ?", (message_id,)).fetchone()
+    if r is None:
+        return  # a reply to something else
+    if r["issue_number"]:
+        telegram.send(f"Тикет #{r['issue_number']} уже создан — правьте его на GitHub.")
+        return
+    try:
+        review.set_draft(conn, r["id"], text)
+    except ValueError:
+        telegram.send("Заголовок слишком короткий: первая строка ответа — заголовок тикета.")
+        return
+    notify.refresh_report(conn, r["id"])
+    telegram.send("✏️ Черновик обновлён — кнопки в сообщении выше.")
 
 
 def _get_offset(conn: sqlite3.Connection) -> int | None:
