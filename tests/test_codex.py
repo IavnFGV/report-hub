@@ -36,6 +36,7 @@ def load_triager(root: Path, codex_bin: str):
     spec = importlib.util.spec_from_file_location("triager_under_test", TRIAGER)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.direct_internet = lambda: False  # as on the egress network
     return module
 
 
@@ -65,16 +66,33 @@ def fresh_status(root: Path, state: str = "ready", age: int = 0) -> None:
 
 # --- triager script ---------------------------------------------------------------
 
-def test_triager_runs_codex_read_only_in_source_tree(tmp_path):
+def test_triager_runs_codex_in_source_tree_with_container_as_sandbox(tmp_path):
     root = tmp_path / "shared"
     (root / "sources" / "repo@v1").mkdir(parents=True)
     triager = load_triager(root, fake_codex(tmp_path, '{"ok": 1}'))
     result = triager.run({"id": "j1", "prompt": "hi", "source": "sources/repo@v1", "model": "gpt-x"})
     assert result == {"status": "ok", "output": '{"ok": 1}'}
     argv = json.loads((tmp_path / "argv.json").read_text())
-    assert argv[argv.index("--sandbox") + 1] == "read-only"
+    assert "--dangerously-bypass-approvals-and-sandbox" in argv and "--sandbox" not in argv
     assert argv[argv.index("-C") + 1] == str((root / "sources" / "repo@v1").resolve())
     assert argv[argv.index("-m") + 1] == "gpt-x" and argv[-1] == "hi"
+
+
+def test_triager_refuses_without_egress_isolation(tmp_path):
+    triager = load_triager(tmp_path, fake_codex(tmp_path, '{"ok": 1}'))
+    triager.direct_internet = lambda: True  # e.g. started on a normal network
+    result = triager.run({"id": "j", "prompt": "p"})
+    assert result["status"] == "failed" and result["kind"] == "unsafe"
+    assert not (tmp_path / "argv.json").exists()  # Codex was not started
+
+
+def test_triager_codex_sandbox_mode_is_still_available(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_TRIAGE_SANDBOX", "read-only")
+    triager = load_triager(tmp_path, fake_codex(tmp_path, '{"ok": 1}'))
+    triager.direct_internet = lambda: True  # not checked: Codex's own sandbox isolates
+    assert triager.run({"id": "j", "prompt": "p"})["status"] == "ok"
+    argv = json.loads((tmp_path / "argv.json").read_text())
+    assert argv[argv.index("--sandbox") + 1] == "read-only"
 
 
 def test_triager_rejects_source_outside_sources(tmp_path):

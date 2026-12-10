@@ -1,5 +1,6 @@
 # Local run: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
-# Needs the network once: docker network create edge
+# Needs the networks once: docker network create edge && docker network create --internal egress
+# (without infra-vps' egress-proxy the local codex-triager has no way out: Codex is off locally)
 services:
   api:
     environment:
@@ -15,6 +16,7 @@ services:
   codex-triager:
     volumes: !override
       - ./.data/codex:/work
+      - ./.data/codex/sources:/work/sources:ro
       - ./.data/codex-home:/home/node/.codex
   bot:
     volumes: !override

@@ -69,7 +69,7 @@ jobs:
           docker build -t codex-triager-ci infra/codex-triager
           docker run --rm codex-triager-ci codex --version
           help="$(docker run --rm codex-triager-ci codex exec --help)"
-          for flag in --skip-git-repo-check --ephemeral --sandbox --cd --output-last-message --model; do
+          for flag in --skip-git-repo-check --ephemeral --dangerously-bypass-approvals-and-sandbox --sandbox --cd --output-last-message --model; do
             grep -q -- "$flag" <<<"$help" || { echo "codex exec has no $flag"; exit 1; }
           done
           grep -q -- "read-only" <<<"$help" || { echo "no read-only sandbox mode"; exit 1; }
@@ -136,6 +136,10 @@ jobs:
             sudo chmod 700 "${DATA_ROOT}" "${DATA_ROOT}/codex-home"
 
             docker network inspect edge >/dev/null 2>&1 || docker network create edge
+            # codex-triager runs Codex without its own sandbox: only on infra-vps'
+            # internal network egress (never create it here: it must be internal).
+            [ "$(docker network inspect egress --format '{{.Internal}}' 2>/dev/null)" = "true" ] \
+              || { echo "[deploy] network egress is missing or not internal: deploy infra-vps first"; exit 1; }
             docker compose build --pull --build-arg SECURITY_REFRESH="$(date -u +%Y%m%dT%H%M%S)"
             docker compose up -d --no-build --wait --wait-timeout 120
             docker compose ps

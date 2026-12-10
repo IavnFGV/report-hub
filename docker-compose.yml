@@ -72,6 +72,9 @@ services:
   # Codex CLI on the ChatGPT subscription; reads the reported version's code.
   # Isolated on purpose: no .env, no database, not on edge; it sees only the
   # shared codex folder and its own login (codex login --device-auth, once).
+  # The container is Codex's sandbox (its bubblewrap cannot start in Docker):
+  # only the internal network `egress` (infra-vps, docs/egress-proxy.md), whose
+  # way out is egress-proxy with OpenAI domains; read-only root, sources :ro.
   codex-triager:
     build:
       context: infra/codex-triager
@@ -79,14 +82,28 @@ services:
         SECURITY_REFRESH: ${SECURITY_REFRESH:-unset}
     restart: unless-stopped
     user: "${REPORT_HUB_UID:-1000}:${REPORT_HUB_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HTTPS_PROXY: http://egress-proxy:3128
+      HTTP_PROXY: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1
     volumes:
       - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}/codex:/work
+      - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}/codex/sources:/work/sources:ro
       - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}/codex-home:/home/node/.codex
     networks:
-      - triager
+      - egress
 
 networks:
-  triager: {}
   edge:
     external: true
     name: edge
+  egress:
+    external: true
+    name: egress
