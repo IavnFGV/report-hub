@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-10 — Codex читает код локально (контейнер вместо песочницы)
+
+- Причина (#7): песочница Codex (bubblewrap) в Docker на сервере не стартует —
+  user namespaces запрещены seccomp Docker и AppArmor Ubuntu; ни одна команда
+  (даже `ls`) не выполнялась, Codex читал код через веб-поиск на GitHub.
+- `codex-triager` теперь как `heroine-artist` в EnglishBot:
+  `--dangerously-bypass-approvals-and-sandbox`, песочница — контейнер:
+  `read_only`, `tmpfs /tmp`, `cap_drop: ALL`, `no-new-privileges`, исходники
+  `:ro`, единственная сеть — internal `egress` из infra-vps (IavnFGV/infra-vps#5),
+  наружу только через `egress-proxy` с доменами OpenAI. Проверено на сервере
+  до деплоя: `rg` по исходникам работает, запись в исходники и прямой выход
+  в интернет — нет.
+- Защита от ошибки конфигурации: перед каждым заданием триажёр проверяет, что
+  прямого выхода в интернет нет (`CODEX_TRIAGE_PROBE`, по умолчанию
+  `1.1.1.1:443`); если есть — задание отклоняется (`unsafe`), heartbeat
+  `unsafe_network`, хаб идёт к следующей модели. `CODEX_TRIAGE_SANDBOX=read-only`
+  возвращает режим песочницы Codex.
+- Деплой падает, если сети `egress` нет или она не internal (создаёт её только
+  infra-vps).
+
 ## 2026-12-10 — обращения пользователей через LLM, тикеты на доработку
 
 - Причина: хотелка из Video Descriptor 0.9.9 (build 25) не дошла до автора —
