@@ -201,7 +201,8 @@ def test_worker_runs_parse_then_triage(client, token, conn, settings):
     post(client, token, attachment=vd_archive())
     processed = worker.run_until_idle(settings, conn)
     needing = conn.execute("SELECT COUNT(*) FROM problem_groups WHERE class IN ('code_bug', 'unknown')").fetchone()[0]
-    assert processed == 1 + 2 * needing  # parse, then triage + notify per group
+    # parse, triage + notify per group, notify_report for the description
+    assert processed == 1 + 2 * needing + 1
     assert conn.execute("SELECT COUNT(*) FROM jobs WHERE status != 'done'").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM triage").fetchone()[0] == needing
     assert conn.execute("SELECT COUNT(*) FROM problem_groups WHERE status = 'new'").fetchone()[0] == 0

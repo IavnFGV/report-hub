@@ -30,8 +30,9 @@ Handler = Callable[[Settings, sqlite3.Connection, sqlite3.Row], None]
 def _parse(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     problems = parsing.process_report(settings, conn, job["report_id"])
     log.info("parsed report=%s groups=%d", job["report_id"], len(problems))
-    if not problems and _has_description(conn, job["report_id"]):
-        # Nothing in the logs: a question or an idea - the author sorts it.
+    if _has_description(conn, job["report_id"]):
+        # The user's own words: an idea sent as a "bug" is no less valuable, so
+        # every description is reviewed and goes to the author (problems or not).
         now = db.utc_now()
         with db.transaction(conn):
             conn.execute(
@@ -49,7 +50,7 @@ def _has_description(conn: sqlite3.Connection, report_id: str) -> bool:
 
 
 def _notify_report(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
-    sent = notify.send_report(conn, job["report_id"])
+    sent = notify.send_report(conn, job["report_id"])  # reviews by the LLM first
     log.info("notify report=%s sent=%s", job["report_id"], sent)
 
 
@@ -75,7 +76,9 @@ def _github_sync(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row)
 def _backup(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     from . import backup
 
-    log.info("backup written: %s", backup.snapshot(settings).name)
+    written = backup.snapshot(settings)
+    if written is not None:
+        log.info("backup written: %s", written.name)
 
 
 HANDLERS: dict[str, Handler] = {
@@ -84,7 +87,7 @@ HANDLERS: dict[str, Handler] = {
     "backup": _backup,
 }
 SYNC_INTERVAL_SECONDS = 1800
-BACKUP_INTERVAL_SECONDS = 6 * 3600
+BACKUP_INTERVAL_SECONDS = 3600  # a check: a snapshot only when data changed
 
 
 def enqueue(conn: sqlite3.Connection, kind: str, *, group_id: int | None = None,

@@ -168,6 +168,26 @@ MIGRATIONS: list[str] = [
     ALTER TABLE reports ADD COLUMN contact_status TEXT;
     ALTER TABLE reports ADD COLUMN tg_message_id INTEGER;
     """,
+    """
+    -- LLM review of the user's own words (kind, tone, suggestion, thoughts,
+    -- ticket draft). The draft the author may replace from Telegram lives in
+    -- reports.draft_json, an issue is created only by the author button.
+    CREATE TABLE report_reviews (
+        id INTEGER PRIMARY KEY,
+        report_id TEXT NOT NULL REFERENCES reports(id),
+        source TEXT NOT NULL,
+        model TEXT,
+        prompt_version TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        attempts_json TEXT NOT NULL,
+        created_utc TEXT NOT NULL
+    );
+    CREATE INDEX report_reviews_report ON report_reviews(report_id);
+    ALTER TABLE reports ADD COLUMN draft_json TEXT;
+    ALTER TABLE reports ADD COLUMN issue_repo TEXT;
+    ALTER TABLE reports ADD COLUMN issue_number INTEGER;
+    ALTER TABLE reports ADD COLUMN issue_url TEXT;
+    """,
 ]
 
 

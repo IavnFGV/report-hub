@@ -57,18 +57,24 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   `rh:<hex>` is the dedupe key on GitHub), already fixed, ignore, reopen,
   `sync_issues` (closed completed → fixed, not_planned → ignored),
   `link_issue` (to the issue triage found similar; closed → reopened)
+- `reporthub/review.py` — LLM review of the user's own words (every report
+  with a description): kind (suggestion/problem/question), tone, suggestion,
+  thoughts, ticket draft; same model chain as triage (`triage.run_chain`);
+  the draft lives in `reports.draft_json`, the author's reply replaces it
 - `reporthub/notify.py` — Telegram text + buttons (`rh:<action>:<group>`),
-  plain text only; reports with a description and no detected problems
-  (questions, ideas) become a message with `rr:<problem|idea|closed>:<report>`
-  buttons that only set `reports.contact_status` (no issue);
+  plain text only; a report with a description becomes a message with the
+  review, the draft and `rr:<enh|bug|closed>:<report>` buttons; `enh`/`bug`
+  create an issue from the draft (`actions.create_report_issue`, labels
+  `enhancement`/`bug`); old `rr:problem|idea` buttons only set the status;
   `reporthub/bot.py` — long polling, allowed users/chat only
 - `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`,
-  `notify_report`, `github_sync` every 30 min); unknown kinds
+  `notify_report` (review + send), `github_sync` every 30 min); unknown kinds
   stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
 - `reporthub/__main__.py` — admin CLI: `serve`, `worker`, `run-queue`, `migrate`,
-  `token …`, `analyze <zip>` (no DB), `parse <id>`, `models …`, `group …`, `triage <label>`
+  `token …`, `analyze <zip>` (no DB), `parse <id>`, `models …`, `group …`, `triage <label>`,
+  `contact list|show|notify <id>` (notify: review and send an unsent report)
 
 Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
 `/srv/services/report-hub` on the server): `report-hub.sqlite3`,
@@ -98,9 +104,12 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   deploy renders `.env` via `deploy/render-env.sh`. Never print plain values.
   The repo is public: if the master key leaks, rotate the tokens themselves.
 - Report contents are untrusted input (archives, manifests, and later the LLM).
-- The user's description never goes to LLMs or GitHub issues. The only place it
-  leaves the hub is the author's private Telegram chat (`TELEGRAM_CHAT_ID`), for
-  reports without detected problems; `contact list|show` reads it on the server.
+- The user's description never goes to GitHub issues and never with raw logs.
+  It leaves the hub only (1) to the author's private Telegram chat
+  (`TELEGRAM_CHAT_ID`) and (2) anonymized (`anonymize.py`) to the review model
+  queue (author's decision 2026-12-10: ideas sent as bugs must not be lost).
+  A public issue from a report is created only by the author's button, from
+  the draft the author has seen; the draft must not quote the user verbatim.
 - VPS contract (infra-vps): compose without `container_name`, `expose` not
   `ports`, external network `edge`, alias `report-hub-app`; `SECURITY_REFRESH`
   build arg before the `apt-get upgrade` layer; nginx body limit 20m.

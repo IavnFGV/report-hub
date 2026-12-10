@@ -303,44 +303,44 @@ def codex_prompt(context: dict, messages: list[dict], source: Path | None) -> st
     return messages[0]["content"] + tail + "\n\n" + messages[1]["content"]
 
 
+def codex_source(root: Path, app_id: str, source: dict | None) -> Path | None:
+    """The reported version's tree for Codex (only the app's registered repo)."""
+    resolved = sources.resolve(app_id, source)
+    try:
+        codex.check_available(root)
+        if resolved:
+            return sources.fetch(root / "sources", *resolved)
+    except codex.CodexUnavailable as exc:
+        raise TriageError(str(exc)) from None
+    except sources.SourceError:
+        return None  # still useful without code
+    return None
+
+
+def run_codex(root: Path, entry: str, prompt: str, source_dir: Path | None, runner=None) -> str:
+    model = models.split_entry(entry)[1] or None
+    try:
+        return (runner or codex.run)(root, prompt, source_dir, model)
+    except codex.CodexUnavailable as exc:
+        raise TriageError(str(exc)) from None
+
+
 def call_codex(conn: sqlite3.Connection, group_id: int, entry: str, context: dict,
                messages: list[dict], runner=None) -> str:
     root = codex.shared_dir()
     if root is None:
         raise TriageError("codex is not configured (REPORT_HUB_CODEX_DIR)")
-    source_dir = None
     app = conn.execute("SELECT app_id FROM problem_groups WHERE id = ?", (group_id,)).fetchone()["app_id"]
-    resolved = sources.resolve(app, context.get("source"))
-    try:
-        codex.check_available(root)
-        if resolved:
-            source_dir = sources.fetch(root / "sources", *resolved)
-    except codex.CodexUnavailable as exc:
-        raise TriageError(str(exc)) from None
-    except sources.SourceError:
-        source_dir = None  # still useful without code
-    model = models.split_entry(entry)[1] or None
-    try:
-        return (runner or codex.run)(root, codex_prompt(context, messages, source_dir), source_dir, model)
-    except codex.CodexUnavailable as exc:
-        raise TriageError(str(exc)) from None
+    source_dir = codex_source(root, app, context.get("source"))
+    return run_codex(root, entry, codex_prompt(context, messages, source_dir), source_dir, runner)
 
 
-def run_triage(conn: sqlite3.Connection, group_id: int, transport: Transport | None = None,
-               api_key: str | None = None, codex_runner=None, issues: list[dict] | None = None) -> dict:
-    """Triage one group along the model queue; always stores a result."""
-    transport = transport or openrouter_transport
-    api_key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
-    context = group_context(conn, group_id)
-    allowed = {g["label"] for g in context["similar_groups"]}
+def run_chain(conn: sqlite3.Connection, messages: list[dict], parse: Callable[[str], BaseModel],
+              transport: Transport, api_key: str, codex_call: Callable[[str], str]
+              ) -> tuple[BaseModel | None, str | None, list[dict]]:
+    """Walk the model queue until one answer parses. Returns (result, entry, attempts)."""
     queue = models.get_queue(conn)
     attempts: list[dict] = []
-    result: TriageResult | None = None
-    used_model = None
-    if issues is None:
-        issues = repo_issues(context["app"])
-    allowed_issues = {i["number"] for i in issues}
-    messages = build_messages(context, issues)
     if not queue:
         attempts.append({"model": None, "error": "model queue is empty"})
     for entry in queue:
@@ -350,19 +350,32 @@ def run_triage(conn: sqlite3.Connection, group_id: int, transport: Transport | N
             continue
         started = time.monotonic()
         try:
-            if provider == "codex":
-                content = call_codex(conn, group_id, entry, context, messages, codex_runner)
-            else:
-                content = transport(entry, messages, api_key)
-            result = parse_answer(content, allowed, allowed_issues)
+            content = codex_call(entry) if provider == "codex" else transport(entry, messages, api_key)
+            result = parse(content)
         except TriageError as exc:
             models.record_result(conn, entry, ok=False, seconds=time.monotonic() - started, error=str(exc))
             attempts.append({"model": entry, "error": str(exc)})
             continue
         models.record_result(conn, entry, ok=True, seconds=time.monotonic() - started)
         attempts.append({"model": entry, "error": None})
-        used_model = entry
-        break
+        return result, entry, attempts
+    return None, None, attempts
+
+
+def run_triage(conn: sqlite3.Connection, group_id: int, transport: Transport | None = None,
+               api_key: str | None = None, codex_runner=None, issues: list[dict] | None = None) -> dict:
+    """Triage one group along the model queue; always stores a result."""
+    transport = transport or openrouter_transport
+    api_key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
+    context = group_context(conn, group_id)
+    allowed = {g["label"] for g in context["similar_groups"]}
+    if issues is None:
+        issues = repo_issues(context["app"])
+    allowed_issues = {i["number"] for i in issues}
+    messages = build_messages(context, issues)
+    result, used_model, attempts = run_chain(
+        conn, messages, lambda content: parse_answer(content, allowed, allowed_issues), transport, api_key,
+        lambda entry: call_codex(conn, group_id, entry, context, messages, codex_runner))
     source = "llm" if result is not None else "fallback"
     result = _scrub(result or fallback_result(context))
     store_result(conn, group_id, source, used_model, result, attempts)

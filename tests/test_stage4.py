@@ -316,9 +316,24 @@ def test_backup_snapshot_is_consistent_and_pruned(settings, conn):
     from reporthub import backup
 
     conn.execute("INSERT OR IGNORE INTO apps VALUES ('x', 'now')")
-    paths = [backup.snapshot(settings, keep=2) for _ in range(3)]
-    kept = sorted(backup.backup_dir(settings).iterdir())
+    paths = [backup.snapshot(settings, keep=2, force=True) for _ in range(3)]
+    kept = sorted(backup.backup_dir(settings).glob("report-hub-*.sqlite3.gz"))
     assert len(kept) <= 2 and paths[-1] in kept
     restored = settings.data_dir / "restored.sqlite3"
     restored.write_bytes(gzip.decompress(paths[-1].read_bytes()))
     assert sq.connect(restored).execute("SELECT COUNT(*) FROM apps WHERE id = 'x'").fetchone()[0] == 1
+
+
+def test_backup_only_when_data_changed(settings, conn):
+    from reporthub import backup, worker
+
+    first = backup.snapshot(settings)
+    assert first is not None
+    # Bookkeeping moves without new data: no new snapshot.
+    worker.enqueue(conn, "github_sync")
+    conn.execute("INSERT INTO settings(key, value_json, updated_utc) VALUES ('telegram_offset', '5', 'now')")
+    assert backup.snapshot(settings) is None
+    conn.execute("INSERT OR IGNORE INTO apps VALUES ('y', 'now')")
+    second = backup.snapshot(settings)
+    assert second is not None and second != first
+    assert backup.snapshot(settings) is None

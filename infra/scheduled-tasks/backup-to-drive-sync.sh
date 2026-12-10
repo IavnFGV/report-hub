@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copy Report Hub data into the Google Drive sync folder (pushed by infra-vps):
-# - SQLite snapshots the worker writes every 6 h (<data>/backups), newest KEEP;
+# - SQLite snapshots (<data>/backups, written only when data changed), newest KEEP;
 # - stored report archives (<data>/reports/<id>/attachment.zip), add-only:
 #   they are the originals for re-parsing after a format/fingerprint change.
 set -euo pipefail

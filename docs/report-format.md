@@ -47,7 +47,7 @@ Limits: 20 MB request; see `reporthub/config.py` for archive limits.
 | `version` | yes | version string shown to users |
 | `build` | no | integer build number |
 | `kind` | yes | `bug`, `feedback` or `crash` |
-| `description` | no | user's text, up to 20 000 chars. Never sent to LLMs or public issues. If the report has no detected problems, the text goes to the author's private Telegram chat to be sorted as a problem or an idea |
+| `description` | no | user's text, up to 20 000 chars. Never copied into public issues. Anonymized, it goes to an LLM that judges whether it is a suggestion, a problem or a question and drafts a ticket; the text, the review and the draft go to the author's private Telegram chat, and an issue is created only by the author's button |
 | `created_utc` | yes | ISO 8601 with timezone |
 | `contact` | no | optional contact, stays in the hub |
 | `installation_id` | no | random UUID created once per installation; no personal data. Lets the hub count affected installations |
