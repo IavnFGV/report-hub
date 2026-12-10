@@ -76,7 +76,9 @@ def _github_sync(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row)
 def _backup(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     from . import backup
 
-    log.info("backup written: %s", backup.snapshot(settings).name)
+    written = backup.snapshot(settings)
+    if written is not None:
+        log.info("backup written: %s", written.name)
 
 
 HANDLERS: dict[str, Handler] = {
@@ -85,7 +87,7 @@ HANDLERS: dict[str, Handler] = {
     "backup": _backup,
 }
 SYNC_INTERVAL_SECONDS = 1800
-BACKUP_INTERVAL_SECONDS = 6 * 3600
+BACKUP_INTERVAL_SECONDS = 3600  # a check: a snapshot only when data changed
 
 
 def enqueue(conn: sqlite3.Connection, kind: str, *, group_id: int | None = None,
