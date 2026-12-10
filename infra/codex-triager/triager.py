@@ -7,7 +7,7 @@ no tokens, no database. Shared folder protocol:
 Codex runs inside the source tree. Its own sandbox (bubblewrap) cannot start in
 Docker on this server, so the container is the sandbox (as EnglishBot's
 heroine-artist): read-only root, sources mounted :ro, and the internal network
-`egress` whose only way out is infra-vps' egress-proxy (OpenAI domains only).
+`egress-report-hub-codex` whose only way out is infra-vps' egress-proxy (OpenAI domains only).
 Before each job the triager checks that there is no direct way out and refuses
 to run Codex unsandboxed otherwise. Standard library only.
 """
@@ -117,7 +117,7 @@ def run(job: dict) -> dict:
     timeout = int(job.get("timeout") or 900)
     if SANDBOX == "container" and direct_internet():
         return {"status": "failed", "kind": "unsafe",
-                "error": "direct internet access: run only on the egress network (infra-vps)"}
+                "error": "direct internet access: run only on the egress-report-hub-codex network (infra-vps)"}
     with tempfile.TemporaryDirectory(prefix="triage-") as tmp:
         workdir = source_dir(job) or Path(tmp)
         out = Path(tmp) / "last.txt"

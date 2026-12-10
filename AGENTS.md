@@ -50,8 +50,8 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
 - `reporthub/codex.py` + `infra/codex-triager/` — Codex CLI (ChatGPT
   subscription) in an isolated container: shared-folder jobs, heartbeat;
   the container is Codex's sandbox (`--dangerously-bypass-approvals-and-sandbox`:
-  read-only root, sources `:ro`, only the internal network `egress` whose way
-  out is infra-vps' `egress-proxy`, OpenAI domains only; the triager refuses
+  read-only root, sources `:ro`, only the internal network `egress-report-hub-codex`
+  (infra-vps egress profile `report-hub-codex`) whose way out is infra-vps' `egress-proxy`, OpenAI domains only; the triager refuses
   jobs if it can reach the internet directly); `reporthub/sources.py` fetches
   the reported version's code (only the app's registered repo, public tarball)
 - `reporthub/github.py`, `reporthub/telegram.py` — stdlib API clients
@@ -88,7 +88,7 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   `main` over SSH, secrets `VPS_*`); service card `infra/service.env`; backups:
   `reporthub/backup.py` + `infra/scheduled-tasks/backup-to-drive-sync.sh`
 - Tests: `python -m pytest` (venv: `uv venv && uv pip install -r requirements-dev.txt`)
-- Local stack: `docker network create edge && docker network create --internal egress` (once), then
+- Local stack: `docker network create edge && docker network create --internal egress-report-hub-codex` (once), then
   `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build`
   → `http://127.0.0.1:8080`, data in `./.data`
 - Token (local stack): `docker compose ... exec api python -m reporthub token create <app>`
@@ -132,7 +132,7 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   `reporthub/apps.py`, never from an arbitrary repo named by a report.
 - The Codex container holds the ChatGPT login (`~/.codex/auth.json`) and runs
   commands from a model that reads untrusted text: keep it free of hub
-  secrets and never attach it to any network but `egress` (that would open a
+  secrets and never attach it to any network but `egress-report-hub-codex` (that would open a
   direct way out for the login). Codex's own bubblewrap sandbox cannot start
   in Docker here (user namespaces denied by Docker seccomp and Ubuntu
   AppArmor). Model output is scrubbed (JWT/keys) before storage.

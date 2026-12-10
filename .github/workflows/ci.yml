@@ -137,9 +137,10 @@ jobs:
 
             docker network inspect edge >/dev/null 2>&1 || docker network create edge
             # codex-triager runs Codex without its own sandbox: only on infra-vps'
-            # internal network egress (never create it here: it must be internal).
-            [ "$(docker network inspect egress --format '{{.Internal}}' 2>/dev/null)" = "true" ] \
-              || { echo "[deploy] network egress is missing or not internal: deploy infra-vps first"; exit 1; }
+            # internal network egress-report-hub-codex (egress profile report-hub-codex;
+            # never create it here: it must be internal).
+            [ "$(docker network inspect egress-report-hub-codex --format '{{.Internal}}' 2>/dev/null)" = "true" ] \
+              || { echo "[deploy] network egress-report-hub-codex is missing or not internal: deploy infra-vps first"; exit 1; }
             docker compose build --pull --build-arg SECURITY_REFRESH="$(date -u +%Y%m%dT%H%M%S)"
             docker compose up -d --no-build --wait --wait-timeout 120
             docker compose ps

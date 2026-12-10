@@ -1,5 +1,5 @@
 # Local run: docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
-# Needs the networks once: docker network create edge && docker network create --internal egress
+# Needs the networks once: docker network create edge && docker network create --internal egress-report-hub-codex
 # (without infra-vps' egress-proxy the local codex-triager has no way out: Codex is off locally)
 services:
   api:

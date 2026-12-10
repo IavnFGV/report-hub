@@ -73,8 +73,9 @@ services:
   # Isolated on purpose: no .env, no database, not on edge; it sees only the
   # shared codex folder and its own login (codex login --device-auth, once).
   # The container is Codex's sandbox (its bubblewrap cannot start in Docker):
-  # only the internal network `egress` (infra-vps, docs/egress-proxy.md), whose
-  # way out is egress-proxy with OpenAI domains; read-only root, sources :ro.
+  # only the internal network `egress-report-hub-codex` (infra-vps egress profile
+  # `report-hub-codex`, docs/egress-proxy.md), whose way out is egress-proxy with
+  # OpenAI domains; read-only root, sources :ro.
   codex-triager:
     build:
       context: infra/codex-triager
@@ -98,12 +99,12 @@ services:
       - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}/codex/sources:/work/sources:ro
       - ${REPORT_HUB_HOST_DATA_DIR:-/srv/services/report-hub}/codex-home:/home/node/.codex
     networks:
-      - egress
+      - egress-report-hub-codex
 
 networks:
   edge:
     external: true
     name: edge
-  egress:
+  egress-report-hub-codex:
     external: true
-    name: egress
+    name: egress-report-hub-codex

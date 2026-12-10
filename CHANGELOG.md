@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-10 — своя egress-сеть для codex-triager
+
+- `codex-triager` переехал из общей сети `egress` в свою `egress-report-hub-codex`
+  (профиль `report-hub-codex` в infra-vps `config/egress.yml`, IavnFGV/infra-vps#6):
+  у каждого сервиса свой прокси и свой список доменов, триажёр больше не в одной
+  сети с Codex-контейнерами других сервисов. `HTTPS_PROXY` и домены OpenAI те же.
+  Деплой падает, если сети `egress-report-hub-codex` нет или она не internal.
+
 ## 2026-12-10 — Codex читает код локально (контейнер вместо песочницы)
 
 - Причина (#7): песочница Codex (bubblewrap) в Docker на сервере не стартует —
