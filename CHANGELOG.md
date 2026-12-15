@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-15 — приложение handy-steno
+
+- Запись в `reporthub/apps.py`: свой код `handy-steno/…`, теги `vX.Y.Z-build.NNNN`.
+  Репозиторий закрытый: публичный архив исходников для Codex недоступен.
+
 ## 2026-12-10 — своя egress-сеть для codex-triager
 
 - `codex-triager` переехал из общей сети `egress` в свою `egress-report-hub-codex`
