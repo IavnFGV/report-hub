@@ -48,6 +48,12 @@ REGISTRY: dict[str, AppConfig] = {
         own_markers=("englishbot",),
         repo="IavnFGV/EnglishBot-with-agents",
     ),
+    "limits-meter": AppConfig(
+        app_id="limits-meter",
+        own_markers=("LimitsMeter", "AppSupport"),
+        repo="IavnFGV/limits-meter",
+        tag_template="v{version}-build.{build:04}",
+    ),
     "handy-steno": AppConfig(
         app_id="handy-steno",
         own_markers=("handy-steno",),

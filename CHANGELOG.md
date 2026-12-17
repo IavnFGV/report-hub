@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-18 — приложение limits-meter
+
+- Запись в `reporthub/apps.py`: свой код `LimitsMeter…` и `AppSupport…` (.NET), теги `vX.Y.Z-build.NNNN`,
+  репозиторий открытый.
+
 ## 2026-12-15 — приложение handy-steno
 
 - Запись в `reporthub/apps.py`: свой код `handy-steno/…`, теги `vX.Y.Z-build.NNNN`.
