@@ -205,6 +205,8 @@ def dispatch(args, settings, conn: sqlite3.Connection) -> int:
 
 def contact_command(args, conn: sqlite3.Connection) -> int:
     """Reports with the user's own words (sent to Telegram for review)."""
+    from . import notify
+
     if args.action == "list":
         where = "" if args.all else " AND (contact_status IS NULL OR contact_status != 'closed')"
         for r in conn.execute("SELECT * FROM reports WHERE tg_message_id IS NOT NULL"
@@ -218,8 +220,8 @@ def contact_command(args, conn: sqlite3.Connection) -> int:
         raise SystemExit(f"report not found or ambiguous: {args.report}")
     r = rows[0]
     if args.action == "notify":
-        if r["status"] != "parsed" or not (json.loads(r["envelope_json"]).get("description") or "").strip():
-            raise SystemExit("report is not parsed or has no description")
+        if r["status"] != "parsed" or not notify.has_message(r):
+            raise SystemExit("report is not parsed or has neither a description nor screenshots")
         now = db.utc_now()
         with db.transaction(conn):
             conn.execute("INSERT INTO jobs(kind, report_id, run_after_utc, created_utc, updated_utc)"
@@ -229,6 +231,8 @@ def contact_command(args, conn: sqlite3.Connection) -> int:
     print(f"{r['id']} · {r['app_id']} {r['app_version']} · {r['received_utc']} · "
           f"{r['contact_status'] or 'new'}\n")
     print(json.loads(r["envelope_json"]).get("description") or "")
+    for shot in notify.screenshots(r):
+        print(f"[{shot['name']} · {shot['type']} · {shot['size']} bytes]")
     return 0
 
 

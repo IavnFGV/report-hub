@@ -10,6 +10,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 from . import archive, bundle, envelope
 from .config import Settings
@@ -45,28 +46,37 @@ def accept(
     manifest_raw: str | None,
     attachment: Path | None,
     events_raw: str | None = None,
+    screenshots: Sequence[bytes] = (),
 ) -> Accepted:
     """Accept one report. `attachment` is a temp file under settings.tmp_dir;
     on success it is moved into storage, otherwise the caller deletes it.
-    Server apps may send `events` (events.jsonl) instead of an archive: the hub
-    packs manifest + events into a report-hub/ bundle itself."""
+    Server apps may send `events` (events.jsonl) and `screenshots` instead of an
+    archive: the hub packs them with the manifest into a report-hub/ bundle itself."""
     if manifest_raw is None and attachment is None:
         raise IntakeError(400, "send a manifest, an attachment, or both")
-    if events_raw is not None:
+    if events_raw is not None or screenshots:
         if attachment is not None:
-            raise IntakeError(400, "send events either inside the archive or as a field, not both")
+            raise IntakeError(400, "send events and screenshots either inside the archive or as fields, not both")
         if manifest_raw is None:
-            raise IntakeError(400, "events need a manifest")
+            raise IntakeError(400, "events and screenshots need a manifest")
         try:
             envelope.parse_manifest(manifest_raw)
         except envelope.EnvelopeError as exc:
             raise IntakeError(422, str(exc)) from None
+        events_raw = events_raw or ""
         _, errors = bundle.parse_events(events_raw)
         if errors:
             raise IntakeError(422, "invalid events: " + "; ".join(errors[:5]))
+        if len(screenshots) > bundle.MAX_SCREENSHOTS:
+            raise IntakeError(422, f"too many screenshots: at most {bundle.MAX_SCREENSHOTS}")
+        for number, image in enumerate(screenshots, 1):
+            if len(image) > bundle.MAX_SCREENSHOT_BYTES:
+                raise IntakeError(422, f"screenshot {number} is larger than {bundle.MAX_SCREENSHOT_BYTES} bytes")
+            if bundle.image_type(image[:12]) is None:
+                raise IntakeError(422, f"screenshot {number} is not a PNG, JPEG or WebP image")
         fd, name = tempfile.mkstemp(prefix="events-", suffix=".zip", dir=settings.tmp_dir)
         with os.fdopen(fd, "wb") as out:
-            out.write(bundle.make_zip(manifest_raw, events_raw))
+            out.write(bundle.make_zip(manifest_raw, events_raw, screenshots))
         attachment = Path(name)
         try:
             return accept(settings, conn, app_id, manifest_raw, attachment)

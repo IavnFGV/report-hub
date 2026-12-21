@@ -6,9 +6,10 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -20,6 +21,9 @@ from .apps import AppConfig
 FOLDER = "report-hub"
 ENVELOPE = f"{FOLDER}/envelope.json"
 EVENTS = f"{FOLDER}/events.jsonl"
+SCREENSHOTS = f"{FOLDER}/screenshots/"
+MAX_SCREENSHOTS = 5
+MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024
 MAX_EVENTS = 20_000
 MAX_EVENTS_BYTES = 32 * 1024 * 1024
 
@@ -135,17 +139,65 @@ def scan(root: Path, app: AppConfig, anonymizer: Anonymizer) -> tuple[ArchiveSca
     return ArchiveScan(occurrences, str(installation) if installation else None, successes), errors
 
 
+# --- screenshots ----------------------------------------------------------------
+
+IMAGE_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
+
+
+def image_type(head: bytes) -> str | None:
+    """MIME type by content (names are untrusted); None = not an accepted image."""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def screenshots(zip_path: Path) -> tuple[list[dict], list[str]]:
+    """Usable screenshots of an inspected archive, in name order, and warnings.
+    A bad picture is skipped: it must not cost us the report itself."""
+    found: list[dict] = []
+    warnings: list[str] = []
+    with zipfile.ZipFile(zip_path) as zf:
+        members = [i for i in zf.infolist()
+                   if not i.is_dir() and i.filename.replace("\\", "/").startswith(SCREENSHOTS)]
+        for info in sorted(members, key=lambda i: i.filename):
+            if len(found) >= MAX_SCREENSHOTS:
+                warnings.append(f"screenshots: more than {MAX_SCREENSHOTS}, rest ignored")
+                break
+            if info.file_size > MAX_SCREENSHOT_BYTES:
+                warnings.append(f"{info.filename}: larger than {MAX_SCREENSHOT_BYTES} bytes, ignored")
+                continue
+            try:
+                with zf.open(info) as src:
+                    kind = image_type(src.read(12))
+            except (zipfile.BadZipFile, zlib.error, NotImplementedError, OSError, EOFError) as exc:
+                warnings.append(f"{info.filename}: unreadable ({type(exc).__name__}), ignored")
+                continue
+            if kind is None:
+                warnings.append(f"{info.filename}: not a PNG, JPEG or WebP image, ignored")
+                continue
+            found.append({"name": info.filename, "type": kind, "size": info.file_size})
+    return found, warnings
+
+
 # --- building and validating bundles --------------------------------------------
 
 _FIXED_DATE = (2000, 1, 1, 0, 0, 0)
 
 
-def make_zip(envelope_json: str, events_jsonl: str) -> bytes:
-    """Deterministic zip (fixed timestamps) so identical uploads dedupe."""
+def make_zip(envelope_json: str, events_jsonl: str, images: Sequence[bytes] = ()) -> bytes:
+    """Deterministic zip (fixed timestamps) so identical uploads dedupe.
+    Images must be of an accepted type (image_type)."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, data in ((ENVELOPE, envelope_json), (EVENTS, events_jsonl)):
             zf.writestr(zipfile.ZipInfo(name, date_time=_FIXED_DATE), data)
+        for number, image in enumerate(images, 1):
+            name = f"{SCREENSHOTS}{number:02}.{IMAGE_EXTENSIONS[image_type(image[:12])]}"
+            zf.writestr(zipfile.ZipInfo(name, date_time=_FIXED_DATE), image)
     return buf.getvalue()
 
 
@@ -168,6 +220,9 @@ def validate_zip(zip_path: Path) -> dict:
             report["errors"].append(f"envelope: {exc}")
             env = None
         events, errors = parse_events(zf.read(EVENTS).decode("utf-8", "replace"))
+    shots, bad_shots = screenshots(zip_path)
+    report["screenshots"] = len(shots)
+    errors += bad_shots
     report["errors"] += errors
     report["ok"] = report["ok"] and not errors
     failed = [e for e in events if e.status == "failed"]

@@ -218,8 +218,10 @@ def create_report_issue(conn: sqlite3.Connection, report_id: str, label: str) ->
     try:
         d = review.draft(conn, report_id)
         version = r["app_version"] + (f" (build {r['app_build']})" if r["app_build"] is not None else "")
+        shots = len(json.loads(r["screenshots_json"] or "[]"))  # the pictures stay in the hub
+        note = f" · скриншотов в хабе: {shots}" if shots else ""
         body = (triage.sanitize_markdown(d["body"])
-                + f"\n\n<sub>Report Hub · обращение из {r['app_id']} {version} · `{report_id[:8]}`</sub>")
+                + f"\n\n<sub>Report Hub · обращение из {r['app_id']} {version} · `{report_id[:8]}`{note}</sub>")
         issue = github.create_issue(repo, d["title"].replace("@", "@​"), body, ["report-hub", label])
     except BaseException:
         with transaction(conn):

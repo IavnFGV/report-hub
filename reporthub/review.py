@@ -23,7 +23,7 @@ from . import codex, fingerprint, triage
 from .anonymize import Anonymizer
 from .db import transaction, utc_now
 
-PROMPT_VERSION = "review-v1"
+PROMPT_VERSION = "review-v2"
 DESCRIPTION_MAX = 6000
 KIND_RU = {"suggestion": "💡 Предложение", "problem": "🐞 Проблема", "question": "❓ Вопрос",
            "other": "✉️ Другое"}
@@ -89,6 +89,7 @@ def report_context(conn: sqlite3.Connection, report_id: str) -> dict:
         "build": r["app_build"],
         "kind_chosen_in_app": envelope.get("kind"),
         "description": description[:DESCRIPTION_MAX],
+        "screenshots_attached": len(json.loads(r["screenshots_json"] or "[]")),
         "problems_in_logs": problems,
         "source": json.loads(r["source_json"]) if r["source_json"] else None,
     }
@@ -112,6 +113,8 @@ SYSTEM_PROMPT = """Ты помогаешь автору приложения р�
 - thoughts — твои мысли автору: как это можно сделать в приложении, на что
   повлияет, подводные камни, вопросы к пользователю. Не выдумывай устройство
   приложения: если видел код — опирайся на него, иначе говори в общем.
+- screenshots_attached — сколько скриншотов приложено. Ты их не видишь, их увидит
+  автор: не гадай, что на них, и не проси прислать скриншот, если он уже есть.
 - similar_issue — номер issue из <repo_issues>, если там уже описано то же
   самое, иначе null; similar_issue_reason — одна фраза почему.
 - issue — черновик тикета: title коротко; body_markdown — что хочет

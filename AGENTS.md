@@ -26,6 +26,7 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
 - `docs/report-format.md` — the bundle contract (`report-hub/envelope.json` +
   `events.jsonl`) every app follows; `reporthub/bundle.py` — its models, the
   generic adapter, `make_zip`, `validate_zip`
+- `docs/client-screenshots.md` — what each app has to do to attach screenshots
 - `reporthub/apps.py` — app registry: own-code markers, repo, tag template,
   app-specific rules. Onboarding an app = an entry here
 - `reporthub/anonymize.py` — scrub user names (learned from profile paths),
@@ -71,7 +72,8 @@ GitHub issue. Reliability first: the deterministic core works without an LLM.
   `enhancement`/`bug`); old `rr:problem|idea` buttons only set the status;
   `reporthub/bot.py` — long polling, allowed users/chat only
 - `reporthub/worker.py` — SQLite job queue (`parse`, `triage`, `notify`,
-  `notify_report` (review + send), `github_sync` every 30 min); unknown kinds
+  `notify_report` (review + send), `notify_screenshot` (one picture as a reply
+  to the report message, retried alone), `github_sync` every 30 min); unknown kinds
   stay pending; retries with backoff; `recover_running` on start
 - `reporthub/api.py` — FastAPI: `GET /health`, `POST /v1/reports`
 - `reporthub/upload.py` — stdlib-only CLI uploader (token from `REPORT_HUB_TOKEN`)
@@ -113,6 +115,8 @@ Data dir (`REPORT_HUB_DATA_DIR`, `/data` in the container,
   queue (author's decision 2026-12-10: ideas sent as bugs must not be lost).
   A public issue from a report is created only by the author's button, from
   the draft the author has seen; the draft must not quote the user verbatim.
+- Screenshots (`report-hub/screenshots/`) cannot be anonymized: only to the
+  author's private Telegram chat, never to an LLM (only their number) or GitHub.
 - VPS contract (infra-vps): compose without `container_name`, `expose` not
   `ports`, external network `edge`, alias `report-hub-app`; `SECURITY_REFRESH`
   build arg before the `apt-get upgrade` layer; nginx body limit 20m.
