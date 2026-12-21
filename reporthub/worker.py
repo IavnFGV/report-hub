@@ -30,9 +30,10 @@ Handler = Callable[[Settings, sqlite3.Connection, sqlite3.Row], None]
 def _parse(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     problems = parsing.process_report(settings, conn, job["report_id"])
     log.info("parsed report=%s groups=%d", job["report_id"], len(problems))
-    if _has_description(conn, job["report_id"]):
+    if _has_message(conn, job["report_id"]):
         # The user's own words: an idea sent as a "bug" is no less valuable, so
         # every description is reviewed and goes to the author (problems or not).
+        # Screenshots alone are a message too.
         now = db.utc_now()
         with db.transaction(conn):
             conn.execute(
@@ -42,16 +43,22 @@ def _parse(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> No
             )
 
 
-def _has_description(conn: sqlite3.Connection, report_id: str) -> bool:
-    row = conn.execute("SELECT envelope_json, status FROM reports WHERE id = ?", (report_id,)).fetchone()
+def _has_message(conn: sqlite3.Connection, report_id: str) -> bool:
+    row = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
     if row is None or row["status"] != "parsed":
         return False
-    return bool((json.loads(row["envelope_json"]).get("description") or "").strip())
+    return notify.has_message(row)
 
 
 def _notify_report(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
     sent = notify.send_report(conn, job["report_id"])  # reviews by the LLM first
     log.info("notify report=%s sent=%s", job["report_id"], sent)
+
+
+def _notify_screenshot(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
+    index = json.loads(job["payload_json"])["index"]
+    sent = notify.send_screenshot(settings, conn, job["report_id"], index)
+    log.info("notify screenshot report=%s index=%d sent=%s", job["report_id"], index, sent)
 
 
 def _triage(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> None:
@@ -83,7 +90,7 @@ def _backup(settings: Settings, conn: sqlite3.Connection, job: sqlite3.Row) -> N
 
 HANDLERS: dict[str, Handler] = {
     "parse": _parse, "triage": _triage, "notify": _notify, "notify_report": _notify_report,
-    "github_sync": _github_sync,
+    "notify_screenshot": _notify_screenshot, "github_sync": _github_sync,
     "backup": _backup,
 }
 SYNC_INTERVAL_SECONDS = 1800

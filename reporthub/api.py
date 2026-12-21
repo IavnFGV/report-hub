@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
-from . import db, intake, tokens, ratelimit
+from . import bundle, db, intake, tokens, ratelimit
 from .config import Settings, load_settings
 
 log = logging.getLogger("reporthub.api")
@@ -65,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         manifest: str | None = Form(default=None),
         attachment: UploadFile | None = File(default=None),
         events: str | None = Form(default=None),
+        screenshots: list[UploadFile] = File(default=[]),
     ):
         token = _bearer(authorization)
         conn = db.connect(settings.db_path)
@@ -75,7 +76,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(401, "invalid token")
             if attachment is not None:
                 tmp_path = _spool(attachment, settings)
-            result = intake.accept(settings, conn, app_id, manifest, tmp_path, events)
+            # One byte over the limit is enough for intake to refuse the picture.
+            images = [s.file.read(bundle.MAX_SCREENSHOT_BYTES + 1)
+                      for s in screenshots[:bundle.MAX_SCREENSHOTS + 1]]
+            result = intake.accept(settings, conn, app_id, manifest, tmp_path, events, images)
         except intake.IntakeError as exc:
             raise HTTPException(exc.status, exc.message) from None
         finally:

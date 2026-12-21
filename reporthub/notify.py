@@ -6,7 +6,8 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from . import fingerprint, models, review, telegram, triage
+from . import archive, bundle, fingerprint, models, review, telegram, triage
+from .config import Settings
 from .db import transaction, utc_now
 
 SEVERITY_RU = triage.SEVERITY_RU
@@ -124,6 +125,15 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return few if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else many
 
 
+def screenshots(report: sqlite3.Row) -> list[dict]:
+    return json.loads(report["screenshots_json"]) if report["screenshots_json"] else []
+
+
+def has_message(report: sqlite3.Row) -> bool:
+    """The user said something: words, pictures or both."""
+    return bool((json.loads(report["envelope_json"]).get("description") or "").strip() or screenshots(report))
+
+
 def render_report(conn: sqlite3.Connection, report_id: str) -> tuple[str, list[list[tuple[str, str]]]]:
     """The description goes only to the author's private chat, with the LLM
     review and the ticket draft the author may edit before creating an issue."""
@@ -135,7 +145,10 @@ def render_report(conn: sqlite3.Connection, report_id: str) -> tuple[str, list[l
     row = review.latest_review(conn, report_id)
     result = json.loads(row["result_json"]) if row else {}
     llm = bool(row and row["source"] == "llm")
-    lines = [f"✉️ Обращение · {r['app_id']} {version}", "", description, ""]
+    lines = [f"✉️ Обращение · {r['app_id']} {version}", "", description or "(без текста)", ""]
+    shots = screenshots(r)
+    if shots:
+        lines += [f"📎 Скриншотов: {len(shots)}", ""]
     if llm:
         kind = review.KIND_RU.get(result.get("kind"), "")
         head = f"{kind} (уверенность {round(100 * result.get('confidence', 0))}%)"
@@ -178,18 +191,42 @@ def render_report(conn: sqlite3.Connection, report_id: str) -> tuple[str, list[l
 
 
 def send_report(conn: sqlite3.Connection, report_id: str) -> bool:
-    """Review (once) and send once (or skip when Telegram is not configured)."""
+    """Review (once) and send once (or skip when Telegram is not configured).
+    Each screenshot follows as its own job: a failed one is retried alone."""
     if not telegram.configured():
         return False
-    r = conn.execute("SELECT tg_message_id, contact_status FROM reports WHERE id = ?", (report_id,)).fetchone()
+    r = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
     if r is None or r["tg_message_id"] is not None or r["contact_status"] is not None:
         return False
-    if review.latest_review(conn, report_id) is None:
+    has_text = bool((json.loads(r["envelope_json"]).get("description") or "").strip())
+    if has_text and review.latest_review(conn, report_id) is None:  # models never see the pictures
         review.run_review(conn, report_id)
     text, buttons = render_report(conn, report_id)
     message_id = telegram.send(text, buttons)
     with transaction(conn):
         conn.execute("UPDATE reports SET tg_message_id = ? WHERE id = ?", (message_id, report_id))
+        now = utc_now()
+        for index in range(len(screenshots(r))):
+            conn.execute(
+                "INSERT INTO jobs(kind, report_id, payload_json, run_after_utc, created_utc, updated_utc)"
+                " VALUES ('notify_screenshot', ?, ?, ?, ?, ?)",
+                (report_id, json.dumps({"index": index}), now, now, now))
+    return True
+
+
+def send_screenshot(settings: Settings, conn: sqlite3.Connection, report_id: str, index: int) -> bool:
+    """One picture as a reply to the report message: only the author's private chat."""
+    if not telegram.configured():
+        return False
+    r = conn.execute("SELECT * FROM reports WHERE id = ?", (report_id,)).fetchone()
+    shots = screenshots(r) if r is not None else []
+    if index >= len(shots):
+        return False
+    shot = shots[index]
+    image = archive.read_member(settings.reports_dir / report_id / "attachment.zip", shot["name"],
+                                bundle.MAX_SCREENSHOT_BYTES)
+    telegram.send_image(image, f"screenshot-{index + 1}.{bundle.IMAGE_EXTENSIONS[shot['type']]}", shot["type"],
+                        f"📎 Скриншот {index + 1} из {len(shots)} · отчёт {report_id[:8]}", r["tg_message_id"])
     return True
 
 

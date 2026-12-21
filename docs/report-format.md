@@ -1,7 +1,7 @@
 # Report Hub bundle format, version 1
 
 Any application can be onboarded without hub code: it adds a `report-hub/`
-folder to its own support archive (or, for server apps, sends the same two
+folder to its own support archive (or, for server apps, sends the same
 files without an archive). The hub reads only this folder; everything else in
 the archive stays for humans and for the code-reading triage agent.
 
@@ -9,13 +9,15 @@ the archive stays for humans and for the code-reading triage agent.
 report.zip
 ├── report-hub/
 │   ├── envelope.json    who/what/which code
-│   └── events.jsonl     what happened, one JSON object per line
+│   ├── events.jsonl     what happened, one JSON object per line
+│   └── screenshots/     optional pictures the user attached (01.png, 02.jpg, ...)
 └── ... the application's own files (logs, diagnostics), untouched
 ```
 
 Upload: `POST /v1/reports`, `Authorization: Bearer <app token>`,
 `multipart/form-data` with `attachment` (the zip). Without an archive:
-`manifest` (= envelope.json) and `events` (= events.jsonl) as form fields.
+`manifest` (= envelope.json), `events` (= events.jsonl) and repeated
+`screenshots` files as form fields.
 Limits: 20 MB request; see `reporthub/config.py` for archive limits.
 
 ## envelope.json
@@ -93,6 +95,25 @@ Rules for applications:
 - No secrets, prompts, transcripts or media content in any field. Paths may
   contain user names: the hub anonymizes them, but do not add more.
 - Do not report a client closing an HTTP connection as a failure.
+
+## screenshots/
+
+Optional. Pictures the user attached to the message, sent in name order.
+
+- PNG, JPEG or WebP, recognized by content, not by extension; at most 5
+  pictures, 5 MB each; the whole request still has to fit into 20 MB.
+- In an archive a bad picture (type, size, sixth and later) is skipped with a
+  parse warning and the report is still accepted. As form fields the request
+  is refused with `422`, so check before sending.
+- A report with screenshots and an empty `description` is a valid message.
+- The hub cannot anonymize a picture. Screenshots go only to the author's
+  private Telegram chat, as replies to the report message: never to an LLM
+  (it is told only how many there are) and never to a GitHub issue. File
+  names are not forwarded.
+- The application attaches only what the user added and saw, never a capture
+  made on its own.
+
+What to build in each application: `docs/client-screenshots.md`.
 
 ## Hub side
 

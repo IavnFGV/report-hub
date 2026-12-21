@@ -29,6 +29,8 @@ class FakeApis:
         self.answers: list[str] = []
         self.updates: list[dict] = []
         self.calls: list[str] = []
+        self.files: list[tuple[str, bytes]] = []  # (method, raw multipart body)
+        self.fail_files: list[dict] = []  # answers to give instead of accepting a file
 
     def github(self, method, path, body):
         m = re.match(r"/repos/([^/]+/[^/]+)/(.*)", path)
@@ -89,9 +91,17 @@ def apis(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def _serve(self, method):
             length = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(length) or b"null")
+            raw = self.rfile.read(length)
+            upload = (self.headers.get("Content-Type") or "").startswith("multipart/")
+            body = None if upload else json.loads(raw or b"null")
             fake.calls.append(f"{method} {self.path}")
-            if self.path.startswith("/bot"):
+            if upload:
+                assert self.path.startswith("/bottest-token/")
+                fake.files.append((self.path.split("/")[-1], raw))
+                status, payload = 200, {"ok": True, "result": {"message_id": 900 + len(fake.files)}}
+                if fake.fail_files:
+                    status, payload = 400, fake.fail_files.pop(0)
+            elif self.path.startswith("/bot"):
                 assert self.path.startswith("/bottest-token/")
                 status, payload = 200, {"ok": True, "result": fake.telegram(self.path.split("/")[-1], body or {})}
             else:

@@ -14,7 +14,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from . import archive, rules
+from . import archive, bundle, rules
 from .analysis import ArchiveScan, Problem, scan_dir
 from .config import Settings
 from .db import transaction, utc_now
@@ -47,6 +47,8 @@ def process_report(settings: Settings, conn: sqlite3.Connection, report_id: str)
             extract_and_scan(settings, report["app_id"], zip_path, report_id)
             if zip_path.is_file() else (ArchiveScan([]), [])
         )
+        shots, warnings = bundle.screenshots(zip_path) if zip_path.is_file() else ([], [])
+        scan.warnings[:0] = warnings
     except archive.ArchiveError as exc:
         with transaction(conn):
             conn.execute(
@@ -54,7 +56,7 @@ def process_report(settings: Settings, conn: sqlite3.Connection, report_id: str)
                 (str(exc)[:500], report_id),
             )
         return []
-    store(conn, report, scan, problems)
+    store(conn, report, scan, problems, shots)
     return problems
 
 
@@ -69,14 +71,17 @@ def _event(conn: sqlite3.Connection, group_id: int, kind: str, detail: dict, now
     )
 
 
-def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, problems: list[Problem]) -> None:
+def store(conn: sqlite3.Connection, report: sqlite3.Row, scan: ArchiveScan, problems: list[Problem],
+          screenshots: list[dict] | None = None) -> None:
     report_id, app_id, build = report["id"], report["app_id"], report["app_build"]
     now = utc_now()
     with transaction(conn):
         conn.execute(
-            "UPDATE reports SET installation_hash = ?, source_json = ?, parse_warnings_json = ? WHERE id = ?",
+            "UPDATE reports SET installation_hash = ?, source_json = ?, parse_warnings_json = ?,"
+            " screenshots_json = ? WHERE id = ?",
             (_hash(scan.installation), json.dumps(report_source(report)),
-             json.dumps(scan.warnings[:50], ensure_ascii=False) if scan.warnings else None, report_id),
+             json.dumps(scan.warnings[:50], ensure_ascii=False) if scan.warnings else None,
+             json.dumps(screenshots, ensure_ascii=False) if screenshots else None, report_id),
         )
         touched = {
             row["group_id"]

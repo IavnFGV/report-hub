@@ -188,6 +188,9 @@ MIGRATIONS: list[str] = [
     ALTER TABLE reports ADD COLUMN issue_number INTEGER;
     ALTER TABLE reports ADD COLUMN issue_url TEXT;
     """,
+    """
+    ALTER TABLE reports ADD COLUMN screenshots_json TEXT;
+    """,
 ]
 
 

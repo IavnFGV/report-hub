@@ -6,12 +6,17 @@ import json
 import os
 import urllib.error
 import urllib.request
+import uuid
 
 TIMEOUT = 30
 
 
 class TelegramError(Exception):
     pass
+
+
+class TelegramRejected(TelegramError):
+    """Telegram answered and refused (unlike a network failure)."""
 
 
 def configured() -> bool:
@@ -33,11 +38,11 @@ def _api() -> str:
 
 
 def call(method: str, payload: dict, timeout: int = TIMEOUT):
-    request = urllib.request.Request(
-        f"{_api()}/{method}",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
+    return _request(method, json.dumps(payload).encode("utf-8"), "application/json", timeout)
+
+
+def _request(method: str, body: bytes, content_type: str, timeout: int):
+    request = urllib.request.Request(f"{_api()}/{method}", data=body, headers={"Content-Type": content_type})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             data = json.load(resp)
@@ -50,7 +55,7 @@ def call(method: str, payload: dict, timeout: int = TIMEOUT):
         # Never include the URL: it carries the bot token.
         raise TelegramError(type(exc).__name__) from None
     if not data.get("ok"):
-        raise TelegramError(str(data.get("description"))[:200])
+        raise TelegramRejected(str(data.get("description"))[:200])
     return data.get("result")
 
 
@@ -63,6 +68,29 @@ def send(text: str, buttons: list[list[tuple[str, str]]] | None = None) -> int:
     if buttons:
         payload["reply_markup"] = keyboard(buttons)
     return call("sendMessage", payload)["message_id"]
+
+
+def _send_file(method: str, field: str, image: bytes, filename: str, mime: str, caption: str,
+               reply_to: int | None) -> int:
+    fields = {"chat_id": chat_id(), "caption": caption[:1000]}
+    if reply_to is not None:
+        fields["reply_parameters"] = json.dumps({"message_id": reply_to, "allow_sending_without_reply": True})
+    boundary = "----reporthub" + uuid.uuid4().hex
+    body = b"".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        for name, value in fields.items())
+    body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+             f"Content-Type: {mime}\r\n\r\n").encode() + image + f"\r\n--{boundary}--\r\n".encode()
+    return _request(method, body, f"multipart/form-data; boundary={boundary}", 120)["message_id"]
+
+
+def send_image(image: bytes, filename: str, mime: str, caption: str, reply_to: int | None = None) -> int:
+    """`filename` must be ours, never the client's (it goes into a header)."""
+    try:
+        return _send_file("sendPhoto", "photo", image, filename, mime, caption, reply_to)
+    except TelegramRejected:
+        # Photos have limits on dimensions and ratio (a long page): send it as a file.
+        return _send_file("sendDocument", "document", image, filename, mime, caption, reply_to)
 
 
 def edit(message_id: int, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
