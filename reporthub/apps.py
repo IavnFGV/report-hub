@@ -63,7 +63,7 @@ REGISTRY: dict[str, AppConfig] = {
     "pocket-iris": AppConfig(
         app_id="pocket-iris",
         own_markers=("LayoutFixer", "Palisadnik"),
-        repo="IavnFGV/LayoutFixer",
+        repo="IavnFGV/pocket-iris",
         tag_template="v{version}-build.{build:04}",
     ),
 }
