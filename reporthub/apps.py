@@ -60,6 +60,12 @@ REGISTRY: dict[str, AppConfig] = {
         repo="IavnFGV/handy-steno",
         tag_template="v{version}-build.{build:04}",
     ),
+    "pocket-iris": AppConfig(
+        app_id="pocket-iris",
+        own_markers=("LayoutFixer", "Palisadnik"),
+        repo="IavnFGV/LayoutFixer",
+        tag_template="v{version}-build.{build:04}",
+    ),
 }
 
 

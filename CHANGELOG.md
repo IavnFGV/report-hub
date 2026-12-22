@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-23 — приложение pocket-iris
+
+- Запись в `reporthub/apps.py`: «Ирис» (бывший LayoutFixer), свой код `LayoutFixer…` и `Palisadnik…` (.NET),
+  теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
 ## 2026-12-21 — скриншоты в обращениях (#12)
 
 - Архив может содержать `report-hub/screenshots/` (PNG, JPEG, WebP по содержимому; до 5 штук, до 5 МБ каждая).
