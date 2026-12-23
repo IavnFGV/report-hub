@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-24 — приложение lockblock
+
+- Запись в `reporthub/apps.py`: «Физалис» (бывший LockBlock), свой код `LockBlock…` и `BusyGarden…` (.NET),
+  теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
 ## 2026-12-23 — приложение pocket-iris
 
 - Запись в `reporthub/apps.py`: «Ирис» (бывший LayoutFixer), свой код `LayoutFixer…` и `Palisadnik…` (.NET),

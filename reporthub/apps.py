@@ -66,6 +66,12 @@ REGISTRY: dict[str, AppConfig] = {
         repo="IavnFGV/pocket-iris",
         tag_template="v{version}-build.{build:04}",
     ),
+    "lockblock": AppConfig(
+        app_id="lockblock",
+        own_markers=("LockBlock", "BusyGarden"),
+        repo="IavnFGV/LockBlock",
+        tag_template="v{version}-build.{build:04}",
+    ),
 }
 
 
