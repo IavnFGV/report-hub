@@ -78,6 +78,12 @@ REGISTRY: dict[str, AppConfig] = {
         repo="IavnFGV/busy-eyebright",
         tag_template="v{version}-build.{build:04}",
     ),
+    "forget-me-not": AppConfig(
+        app_id="forget-me-not",
+        own_markers=("io.github.iavnfgv.forgetmenot",),
+        repo="IavnFGV/busy-chat",
+        tag_template="android-v{version}-build.{build:04}",
+    ),
 }
 
 

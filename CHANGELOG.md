@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-25 — приложение forget-me-not
+
+- Запись в `reporthub/apps.py`: «Незабудка» для Android, семейный чат, свой код `io.github.iavnfgv.forgetmenot…` (Kotlin),
+  теги `android-vX.Y.Z-build.NNNN`, репозиторий `busy-chat` открытый.
+
 ## 2026-12-24 — приложение busy-eyebright
 
 - Запись в `reporthub/apps.py`: «Очанка», доска агентов, свой код `BusyEyebright…` и `BusyGarden…` (.NET),
