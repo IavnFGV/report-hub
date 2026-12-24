@@ -72,6 +72,12 @@ REGISTRY: dict[str, AppConfig] = {
         repo="IavnFGV/LockBlock",
         tag_template="v{version}-build.{build:04}",
     ),
+    "busy-eyebright": AppConfig(
+        app_id="busy-eyebright",
+        own_markers=("BusyEyebright", "BusyGarden"),
+        repo="IavnFGV/busy-eyebright",
+        tag_template="v{version}-build.{build:04}",
+    ),
 }
 
 
