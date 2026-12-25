@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-25 — handy-steno переехал в busy-daisy
+
+- Репозиторий приложения `handy-steno` («Ромашка») теперь `IavnFGV/busy-daisy`. Код приложения, ключ и прежние обращения не меняются.
+- `former_repos` в `reporthub/apps.py`: установленные версии присылают прежнее имя, код версии для разбора находится и по нему.
+  Комментарии к старым issue уходят по новому имени: перенаправленный POST `urllib` молча превращает в GET.
+
 ## 2026-12-25 — приложение forget-me-not
 
 - Запись в `reporthub/apps.py`: «Незабудка» для Android, семейный чат, свой код `io.github.iavnfgv.forgetmenot…` (Kotlin),

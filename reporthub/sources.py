@@ -37,7 +37,7 @@ def resolve(app_id: str, source: dict | None) -> tuple[str, str] | None:
     if not source:
         return None
     config = apps.get(app_id)
-    if not config.repo or source.get("repo") != config.repo:
+    if not config.repo or source.get("repo") not in (config.repo, *config.former_repos):
         return None
     ref = source.get("commit") or source.get("ref")
     if not ref or not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", ref) or ".." in ref:
