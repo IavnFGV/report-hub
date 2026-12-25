@@ -190,6 +190,17 @@ def test_sources_only_registered_repo():
     assert sources.resolve("newapp", {"repo": "a/b", "ref": "main"}) is None
 
 
+def test_renamed_repo_is_known_by_its_former_name():
+    from reporthub import apps
+
+    new = ("IavnFGV/busy-daisy", "v0.20.1-build.0032")
+    for repo in ("IavnFGV/busy-daisy", "IavnFGV/handy-steno"):
+        assert sources.resolve("handy-steno", {"repo": repo, "ref": new[1]}) == new
+        assert apps.current_repo(repo) == new[0]
+    assert sources.resolve("limits-meter", {"repo": "IavnFGV/handy-steno", "ref": "main"}) is None
+    assert apps.current_repo("someone/else") == "someone/else"
+
+
 def test_sources_fetch_and_cache(tmp_path, codeload):
     tree = sources.fetch(tmp_path, "IavnFGV/video-descriptor", "v0.9.5-build.0017")
     assert (tree / "video_descriptor" / "speech_devices.py").read_text().startswith("def recover")
