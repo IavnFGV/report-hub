@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-25 — handy-steno переехал в busy-daisy
+
+- Репозиторий приложения `handy-steno` («Ромашка») теперь `IavnFGV/busy-daisy`. Код приложения, ключ и прежние обращения не меняются.
+- `former_repos` в `reporthub/apps.py`: установленные версии присылают прежнее имя, код версии для разбора находится и по нему.
+  Комментарии к старым issue уходят по новому имени: перенаправленный POST `urllib` молча превращает в GET.
+
+## 2026-12-25 — приложение forget-me-not
+
+- Запись в `reporthub/apps.py`: «Незабудка» для Android, семейный чат, свой код `io.github.iavnfgv.forgetmenot…` (Kotlin),
+  теги `android-vX.Y.Z-build.NNNN`, репозиторий `busy-chat` открытый.
+
+## 2026-12-24 — приложение busy-eyebright
+
+- Запись в `reporthub/apps.py`: «Очанка», доска агентов, свой код `BusyEyebright…` и `BusyGarden…` (.NET),
+  теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
+## 2026-12-24 — приложение lockblock
+
+- Запись в `reporthub/apps.py`: «Физалис» (бывший LockBlock), свой код `LockBlock…` и `BusyGarden…` (.NET),
+  теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
+## 2026-12-23 — приложение pocket-iris
+
+- Запись в `reporthub/apps.py`: «Ирис» (бывший LayoutFixer), свой код `LayoutFixer…` и `Palisadnik…` (.NET),
+  теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
 ## 2026-12-21 — скриншоты в обращениях (#12)
 
 - Архив может содержать `report-hub/screenshots/` (PNG, JPEG, WebP по содержимому; до 5 штук, до 5 МБ каждая).
