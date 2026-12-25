@@ -93,7 +93,7 @@ def link_duplicate(conn: sqlite3.Connection, group_id: int) -> dict:
     target = group(conn, g["duplicate_of"])
     if not target["issue_number"]:
         raise ActionError("the similar group has no issue yet")
-    repo = target["issue_repo"]
+    repo = apps.current_repo(target["issue_repo"])
     github.comment(repo, target["issue_number"],
                    f"Report Hub: похожая группа `{fingerprint.label(g['fingerprint'])}` — {g['title']} "
                    f"(вхождений: {g['occurrence_count']}). Привязана к этому issue.")
@@ -151,11 +151,11 @@ def reopen(conn: sqlite3.Connection, group_id: int) -> dict:
     latest = conn.execute(
         "SELECT MAX(report_build) FROM occurrences WHERE group_id = ?", (group_id,)
     ).fetchone()[0]
-    github.comment(g["issue_repo"], g["issue_number"],
+    github.comment(apps.current_repo(g["issue_repo"]), g["issue_number"],
                    f"Report Hub: проблема снова встречается после исправления"
                    f"{f' (build {latest})' if latest is not None else ''}; "
                    f"всего вхождений: {g['occurrence_count']}.")
-    github.reopen(g["issue_repo"], g["issue_number"])
+    github.reopen(apps.current_repo(g["issue_repo"]), g["issue_number"])
     with transaction(conn):
         conn.execute("UPDATE problem_groups SET status = 'issue_open', updated_utc = ? WHERE id = ?",
                      (utc_now(), group_id))
@@ -179,7 +179,7 @@ def sync_issues(conn: sqlite3.Connection) -> list[dict]:
     for g in conn.execute(
         "SELECT * FROM problem_groups WHERE status = 'issue_open' AND issue_number IS NOT NULL"
     ).fetchall():
-        key = (g["issue_repo"], g["issue_number"])
+        key = (apps.current_repo(g["issue_repo"]), g["issue_number"])
         if key not in cache:
             cache[key] = github.get_issue(*key)
         issue = cache[key]

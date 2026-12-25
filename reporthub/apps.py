@@ -15,6 +15,8 @@ class AppConfig:
     # Path segments that mark the app's own code in traceback frames.
     own_markers: tuple[str, ...] = ()
     repo: str | None = None  # GitHub "owner/name"
+    # Names before a rename: installed versions still send them, old groups are linked by them.
+    former_repos: tuple[str, ...] = ()
     # Tag of a build, e.g. "v{version}-build.{build:04}"; None = no tags.
     tag_template: str | None = None
     extra_rules: tuple[rules.Rule, ...] = field(default_factory=tuple)
@@ -57,8 +59,33 @@ REGISTRY: dict[str, AppConfig] = {
     "handy-steno": AppConfig(
         app_id="handy-steno",
         own_markers=("handy-steno",),
-        repo="IavnFGV/handy-steno",
+        repo="IavnFGV/busy-daisy",
+        former_repos=("IavnFGV/handy-steno",),
         tag_template="v{version}-build.{build:04}",
+    ),
+    "pocket-iris": AppConfig(
+        app_id="pocket-iris",
+        own_markers=("LayoutFixer", "Palisadnik"),
+        repo="IavnFGV/pocket-iris",
+        tag_template="v{version}-build.{build:04}",
+    ),
+    "lockblock": AppConfig(
+        app_id="lockblock",
+        own_markers=("LockBlock", "BusyGarden"),
+        repo="IavnFGV/LockBlock",
+        tag_template="v{version}-build.{build:04}",
+    ),
+    "busy-eyebright": AppConfig(
+        app_id="busy-eyebright",
+        own_markers=("BusyEyebright", "BusyGarden"),
+        repo="IavnFGV/busy-eyebright",
+        tag_template="v{version}-build.{build:04}",
+    ),
+    "forget-me-not": AppConfig(
+        app_id="forget-me-not",
+        own_markers=("io.github.iavnfgv.forgetmenot",),
+        repo="IavnFGV/busy-chat",
+        tag_template="android-v{version}-build.{build:04}",
     ),
 }
 
@@ -66,3 +93,12 @@ REGISTRY: dict[str, AppConfig] = {
 def get(app_id: str) -> AppConfig:
     """Unknown apps still work: no own-code markers, generic rules only."""
     return REGISTRY.get(app_id) or AppConfig(app_id=app_id)
+
+
+def current_repo(repo: str) -> str:
+    """The present name of a renamed repository. GitHub redirects the old one, but urllib turns
+    a redirected POST into a GET, so a comment would be lost without an error."""
+    for config in REGISTRY.values():
+        if repo in config.former_repos and config.repo:
+            return config.repo
+    return repo
