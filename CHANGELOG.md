@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 — приложение busy-sunflower
+
+- Запись в `reporthub/apps.py`: «Подсолнух» (бывший Disk Space Monitor), карта диска, свой код `BusySunflower…`, `DiskSpaceMonitor…`
+  и `BusyGarden…` (.NET), теги `vX.Y.Z-build.NNNN`, репозиторий открытый.
+
 ## 2026-12-25 — handy-steno переехал в busy-daisy
 
 - Репозиторий приложения `handy-steno` («Ромашка») теперь `IavnFGV/busy-daisy`. Код приложения, ключ и прежние обращения не меняются.

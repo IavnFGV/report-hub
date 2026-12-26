@@ -81,6 +81,12 @@ REGISTRY: dict[str, AppConfig] = {
         repo="IavnFGV/busy-eyebright",
         tag_template="v{version}-build.{build:04}",
     ),
+    "busy-sunflower": AppConfig(
+        app_id="busy-sunflower",
+        own_markers=("BusySunflower", "DiskSpaceMonitor", "BusyGarden"),
+        repo="IavnFGV/DirStat",
+        tag_template="v{version}-build.{build:04}",
+    ),
     "forget-me-not": AppConfig(
         app_id="forget-me-not",
         own_markers=("io.github.iavnfgv.forgetmenot",),
