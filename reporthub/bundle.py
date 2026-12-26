@@ -75,6 +75,11 @@ class Event(BaseModel):
         return self.time_utc.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
+# Lines that tell how the app was run, not that it did a job: a start after a
+# failure does not mean the failure is gone.
+JOURNAL_LINES = frozenset({"start", "ready", "exit", "state", "place"})
+
+
 def parse_events(text: str) -> tuple[list[Event], list[str]]:
     """Valid events and human-readable errors ("line N: ...")."""
     events: list[Event] = []
@@ -117,7 +122,8 @@ def scan(root: Path, app: AppConfig, anonymizer: Anonymizer) -> tuple[ArchiveSca
     successes: list[str] = []
     for event in events:
         if event.status == "succeeded":
-            successes.append(event.time_iso)
+            if event.operation not in JOURNAL_LINES:
+                successes.append(event.time_iso)
             continue
         err = event.error or EventError()
         for value in (err.message, err.traceback, event.user_message):

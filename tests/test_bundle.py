@@ -74,6 +74,14 @@ def test_bundle_groups_match_legacy_fingerprints(settings, tmp_path):
     assert by_class["code_bug"].successes_after_last == 1
 
 
+def test_journal_lines_are_not_successful_runs(settings, tmp_path):
+    lines = [dict(ok(f"j{i}"), operation=name) for i, name in enumerate(["start", "ready", "exit", "state", "place"])]
+    _, [problem] = analyze(settings, tmp_path, bundle_zip([failed("e1", message="disk full", etype="OSError"), *lines]))
+    assert problem.successes_after_last == 0
+    _, [problem] = analyze(settings, tmp_path, bundle_zip([failed("e1", message="disk full", etype="OSError"), *lines, ok("job")]))
+    assert problem.successes_after_last == 1
+
+
 def test_event_without_traceback_uses_type_and_message(settings, tmp_path):
     events = [failed("e1", message="disk full", etype="OSError"),
               failed("e2", message="disk full", etype="OSError")]

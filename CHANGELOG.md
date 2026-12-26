@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26 — строки журнала не считаются выполненными заданиями
+
+- `start`, `ready`, `exit`, `state` и `place` в `events.jsonl` описывают запуск программы, а не работу. Хаб больше не складывает их
+  в «N успешных заданий» после сбоя, сами строки остаются в отчёте. Договорённость о журнале — `style/journal.md` в `busy-garden`.
+
 ## 2026-12-26 — приложение busy-sunflower
 
 - Запись в `reporthub/apps.py`: «Подсолнух» (бывший Disk Space Monitor), карта диска, свой код `BusySunflower…`, `DiskSpaceMonitor…`
