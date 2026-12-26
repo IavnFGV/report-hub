@@ -92,6 +92,9 @@ Rules for applications:
   fingerprints (exception type + the app's own frames).
 - Succeeded events: include them (last 500 are enough). They let the hub say
   "no failures in N successful runs since — maybe already fixed".
+- `start`, `ready`, `exit`, `state` and `place` are reserved for lines that tell
+  how the app was run (its settings, its environment). They stay in the report
+  for the developer and are not counted as successful runs.
 - No secrets, prompts, transcripts or media content in any field. Paths may
   contain user names: the hub anonymizes them, but do not add more.
 - Do not report a client closing an HTTP connection as a failure.
